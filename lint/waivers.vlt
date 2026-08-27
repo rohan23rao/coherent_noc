@@ -1,0 +1,36 @@
+`verilator_config
+// Global lint waivers, one reason per entry. lint/waivers_perfile.vlt adds one
+// more for the per-module pass only.
+
+// Each address-decode helper reads one field of a full address and leaves the
+// rest unread.
+lint_off -rule UNUSEDSIGNAL -file "*coh_pkg.sv"
+
+// Fires in every module that has `negedge rst_n` flops and an SVA
+// `disable iff (!rst_n)`. The reset rule itself is checked by
+// scripts/check_style.sh check 3.
+lint_off -rule SYNCASYNCNET
+
+// Unused outputs are left explicitly empty, e.g. `.count_o()`, rather than
+// omitted.
+lint_off -rule PINCONNECTEMPTY
+
+// route_compute at the mesh edge: in a 2x2 mesh a coordinate is one bit, so
+// `dst_x_i > my_x` is constant at MY_X = 1. The comparison is needed for wider
+// meshes. Off-edge routing is checked by the a_no_*_escape assertions in
+// noc_top.
+lint_off -rule CMPCONST -file "*route_compute.sv"
+
+// l1_cache instantiates l1_coh_fsm four times (core request, victim, forward,
+// response). Each instance uses a subset of l1_action_t and of the message
+// struct. test_protocol_l1_table.py checks the unused bits are unreachable.
+lint_off -rule UNUSEDSIGNAL -file "*l1_cache.sv"
+
+// dir_ctrl latches a whole coh_msg_t for the request in service. ack_count of
+// an incoming request is never read: the directory computes ack counts.
+lint_off -rule UNUSEDSIGNAL -file "*dir_ctrl.sv"
+
+// tile_nic passes whole flits and messages through paths that do not read
+// every field: flit dst coordinates were used by the router, a message's dst
+// goes into the flit header, and the VN2 arbiter grant is used one-hot.
+lint_off -rule UNUSEDSIGNAL -file "*tile_nic.sv"
