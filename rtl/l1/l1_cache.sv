@@ -1,0 +1,1031 @@
+// Private L1 data cache with MESI coherence. 64 sets x 2 ways x 32 B, PIPT,
+// write-back / write-allocate, non-blocking with an MSHR file. Protocol
+// transitions come from l1_coh_fsm; this module feeds it events and carries out
+// its actions.
+//
+// Priority, highest first:
+//   1. VN2 responses      always sinkable; they own the MSHR update port
+//   2. retirement         an MSHR whose transaction has completed
+//   3. VN1 forwards       may stall on a transient state
+//   4. new core requests
+// Coherence traffic ahead of core requests is part of the deadlock argument: a
+// core that keeps issuing cannot starve the responses other cores wait on.
+//
+// An eviction is its own MSHR transaction. A victim in M/E/S sits in MI_A /
+// EI_A / SI_A until its Put-Ack and can still receive Fwd-GetS / Fwd-GetM for
+// its line, so it needs its own CAM-matchable address.
+//
+// A core request that needs an eviction does not wait for the Put-Ack. It
+// allocates the eviction MSHR, the victim is invalidated locally, and the
+// request replays into the freed way.
+//
+// ack_cnt is signed and lives in the MSHR. IM_AD + Inv-Ack takes it below zero
+// when acks overtake the data; Data[ack=N] adds N back. The transaction is
+// complete when the count is zero after the data has arrived.
+//
+// The tag array holds the coherence state of every resident or incoming line,
+// transient states included. A miss writes tag and transient state at
+// allocation so a forward for the line finds it; an upgrade (S + Store) moves
+// the resident line to SM_AD in place. The MSHR holds fill data, ack count, the
+// core's tag and the final state to install at retirement. Only an eviction
+// keeps its state in the MSHR, because its array entry is already given up.
+//
+// The array stays transient until retirement, when data and stable state are
+// written together. A load arriving between the response and the install stalls
+// instead of reading stale data under an M state.
+
+module l1_cache
+  import coh_pkg::*;
+#(
+  parameter int unsigned MSHR_TO = MSHR_TIMEOUT
+) (
+  input  logic                        clk,
+  input  logic                        rst_n,
+  input  logic [TILE_ID_W-1:0]        tile_id_i,
+
+  input  logic                        core_req_valid_i,
+  output logic                        core_req_ready_o,
+  input  core_op_e                    core_op_i,
+  input  logic [ADDR_W-1:0]           core_addr_i,
+  input  logic [WORD_W-1:0]           core_wdata_i,
+  input  logic [BE_W-1:0]             core_be_i,
+  input  logic [CORE_TAG_W-1:0]       core_tag_i,
+
+  output logic                        core_resp_valid_o,
+  output logic [CORE_TAG_W-1:0]       core_resp_tag_o,
+  output logic [WORD_W-1:0]           core_resp_rdata_o,
+
+  // VN0 out: requests to the home directory
+  output logic                        vn0_valid_o,
+  input  logic                        vn0_ready_i,
+  output coh_msg_t                    vn0_msg_o,
+
+  // VN1 in: forwards, invalidations, Put-Acks. May stall.
+  input  logic                        vn1_valid_i,
+  output logic                        vn1_ready_o,
+  input  coh_msg_t                    vn1_msg_i,
+
+  // VN2 in: responses. Never stalls.
+  input  logic                        vn2_valid_i,
+  output logic                        vn2_ready_o,
+  input  coh_msg_t                    vn2_msg_i,
+
+  // VN2 out: Inv-Acks, data to a requester, writeback data to a directory
+  output logic                        vn2_valid_o,
+  input  logic                        vn2_ready_i,
+  output coh_msg_t                    vn2_msg_o,
+
+  // Debug bus for the coherence checker. All ways of one set at once: SWMR is
+  // per line across tiles, and the line can be in a different way in each tile.
+  input  logic [L1_IDX_W-1:0]         dbg_set_i,
+  output logic [L1_WAYS-1:0][3:0]     dbg_state_o,
+  output logic [L1_WAYS-1:0][L1_TAG_W-1:0] dbg_tag_o,
+  output logic [MSHR_ENTRIES-1:0]     dbg_mshr_valid_o
+);
+
+  localparam int unsigned VN2_OUT_DEPTH = 8;
+  localparam int unsigned VN0_OUT_DEPTH = 8;
+
+  // ---- arrays: tag and state in flops, data in SRAM ----
+  l1_state_e           state_q [L1_SETS][L1_WAYS];
+  logic [L1_TAG_W-1:0] tag_q   [L1_SETS][L1_WAYS];
+  logic                plru_q  [L1_SETS];
+
+  logic [L1_IDX_W-1:0] data_addr;
+  logic                data_en   [L1_WAYS];
+  logic                data_we   [L1_WAYS];
+  logic [LINE_W-1:0]   data_wdata;
+  logic [LINE_W-1:0]   data_rdata[L1_WAYS];
+
+  for (genvar w = 0; w < int'(L1_WAYS); w++) begin : gen_way
+    sram_1rw #(.WIDTH(LINE_W), .DEPTH(L1_SETS)) u_data (
+      .clk (clk), .en_i (data_en[w]), .we_i (data_we[w]),
+      .addr_i (data_addr), .wdata_i (data_wdata), .rdata_o (data_rdata[w])
+    );
+  end
+
+  // ---- Output queues ----
+  logic                 vn0_q_wr_valid, vn0_q_wr_ready;
+  coh_msg_t             vn0_q_wr_msg;
+  logic [COH_MSG_W-1:0] vn0_q_rd_data;
+
+  fifo #(.WIDTH(COH_MSG_W), .DEPTH(VN0_OUT_DEPTH)) u_vn0_out (
+    .clk (clk), .rst_n (rst_n),
+    .wr_valid_i (vn0_q_wr_valid), .wr_ready_o (vn0_q_wr_ready),
+    .wr_data_i (COH_MSG_W'(vn0_q_wr_msg)),
+    .rd_valid_o (vn0_valid_o), .rd_ready_i (vn0_ready_i),
+    .rd_data_o (vn0_q_rd_data),
+    .count_o (), .empty_o (), .full_o ()
+  );
+  assign vn0_msg_o = coh_msg_t'(vn0_q_rd_data);
+
+  logic                 vn2_q_wr_valid, vn2_q_wr_ready;
+  coh_msg_t             vn2_q_wr_msg;
+  logic [COH_MSG_W-1:0] vn2_q_rd_data;
+
+  fifo #(.WIDTH(COH_MSG_W), .DEPTH(VN2_OUT_DEPTH)) u_vn2_out (
+    .clk (clk), .rst_n (rst_n),
+    .wr_valid_i (vn2_q_wr_valid), .wr_ready_o (vn2_q_wr_ready),
+    .wr_data_i (COH_MSG_W'(vn2_q_wr_msg)),
+    .rd_valid_o (vn2_valid_o), .rd_ready_i (vn2_ready_i),
+    .rd_data_o (vn2_q_rd_data),
+    .count_o (), .empty_o (), .full_o ()
+  );
+  assign vn2_msg_o = coh_msg_t'(vn2_q_rd_data);
+
+  // ---- MSHR file ----
+  logic                       mshr_alloc_valid, mshr_alloc_ready;
+  logic [LINE_ADDR_W-1:0]     mshr_alloc_addr;
+  l1_state_e                  mshr_alloc_state;
+  core_op_e                   mshr_alloc_op;
+  logic [WORD_W-1:0]          mshr_alloc_wdata;
+  logic [BE_W-1:0]            mshr_alloc_be;
+  logic [WORD_SEL_W-1:0]      mshr_alloc_word;
+  logic [CORE_TAG_W-1:0]      mshr_alloc_tag;
+  logic [L1_WAY_W-1:0]        mshr_alloc_way;
+  logic [LINE_W-1:0]          mshr_alloc_data;
+  logic                       mshr_alloc_is_evict;
+
+  logic [LINE_ADDR_W-1:0]     mshr_lookup_addr;
+  logic                       mshr_lookup_hit;
+
+  logic                       mshr_upd_valid;
+  logic [MSHR_IDX_W-1:0]      mshr_upd_idx;
+  logic                       mshr_upd_set_state;
+  l1_state_e                  mshr_upd_state;
+  logic                       mshr_upd_set_data;
+  logic [LINE_W-1:0]          mshr_upd_data;
+  logic                       mshr_upd_ack_dec;
+  logic                       mshr_upd_ack_add;
+  logic signed [ACK_CNT_W-1:0] mshr_upd_ack_val;
+  logic                       mshr_upd_done;
+
+  logic                       mshr_free_valid;
+  logic [MSHR_IDX_W-1:0]      mshr_free_idx;
+
+  mshr_e [MSHR_ENTRIES-1:0]   mshr;
+
+  mshr_file #(.TIMEOUT (MSHR_TO)) u_mshr (
+    .clk (clk), .rst_n (rst_n),
+    .alloc_valid_i (mshr_alloc_valid), .alloc_ready_o (mshr_alloc_ready),
+    .alloc_addr_i (mshr_alloc_addr), .alloc_state_i (mshr_alloc_state),
+    .alloc_op_i (mshr_alloc_op), .alloc_wdata_i (mshr_alloc_wdata),
+    .alloc_be_i (mshr_alloc_be), .alloc_word_sel_i (mshr_alloc_word),
+    .alloc_tag_i (mshr_alloc_tag), .alloc_way_i (mshr_alloc_way),
+    .alloc_needs_wb_i (1'b0), .alloc_is_evict_i (mshr_alloc_is_evict),
+    .alloc_wb_data_i (mshr_alloc_data), .alloc_wb_addr_i (mshr_alloc_addr),
+    .alloc_idx_o (),
+    .lookup_addr_i (mshr_lookup_addr), .lookup_hit_o (mshr_lookup_hit),
+    .lookup_idx_o (),
+    .upd_valid_i (mshr_upd_valid), .upd_idx_i (mshr_upd_idx),
+    .upd_set_state_i (mshr_upd_set_state), .upd_state_i (mshr_upd_state),
+    .upd_set_data_i (mshr_upd_set_data), .upd_data_i (mshr_upd_data),
+    .upd_ack_dec_i (mshr_upd_ack_dec), .upd_ack_add_i (mshr_upd_ack_add),
+    .upd_ack_val_i (mshr_upd_ack_val), .upd_done_i (mshr_upd_done),
+    .free_valid_i (mshr_free_valid), .free_idx_i (mshr_free_idx),
+    .entries_o (mshr)
+  );
+
+  // ---- home bank for a line: addr[6:5], as a tile id ----
+  function automatic logic [TILE_ID_W-1:0] home_of(input logic [LINE_ADDR_W-1:0] a);
+    return TILE_ID_W'(line_home_bank(a));
+  endfunction
+
+  // ---- VN2 in: the sink. Always accepted; owns the MSHR update port ----
+  logic                  vn2_hit;
+  logic [MSHR_IDX_W-1:0] vn2_idx;
+  l1_event_e             vn2_event;
+  l1_state_e             vn2_next;
+  l1_action_t            vn2_act;
+  logic                  vn2_take;
+
+  assign vn2_take = vn2_valid_i;
+  assign vn2_ready_o = 1'b1;   // VN2 is a sink
+
+  always_comb begin
+    vn2_event = EV_INV_ACK;
+    unique case (vn2_msg_i.msg_type)
+      MSG_DATA_E:     vn2_event = EV_DATA_E_DIR;
+      MSG_DATA_DIR:   vn2_event = (vn2_msg_i.ack_count == '0) ? EV_DATA_DIR_A0
+                                                              : EV_DATA_DIR_AGT0;
+      MSG_DATA_OWNER: vn2_event = EV_DATA_OWNER;
+      MSG_INV_ACK:    vn2_event = EV_INV_ACK;
+      default: begin
+        vn2_event = EV_INV_ACK;
+        // guarded on valid: the idle bus is all zeros and message type 0 is a
+        // legal VN0 encoding
+`ifndef SYNTHESIS
+        if (vn2_valid_i) begin
+          $error("l1_cache: tile %0d got VN2 message type %0d", tile_id_i, vn2_msg_i.msg_type);
+        end
+`endif
+      end
+    endcase
+  end
+
+  // The MSHR this response belongs to. It was allocated before the request was
+  // sent, so the response can always be sunk.
+  logic [MSHR_ENTRIES-1:0] vn2_match;
+  always_comb begin
+    vn2_match = '0;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      vn2_match[i] = mshr[i].valid && (mshr[i].addr == vn2_msg_i.addr);
+    end
+  end
+  assign vn2_hit = |vn2_match;
+  always_comb begin
+    vn2_idx = '0;
+    for (int unsigned i = MSHR_ENTRIES; i > 0; i--) begin
+      if (vn2_match[i - 1]) vn2_idx = MSHR_IDX_W'(i - 1);
+    end
+  end
+
+  // the responding line's way; its state is in the array
+  logic [L1_IDX_W-1:0] vn2_set;
+  logic [L1_TAG_W-1:0] vn2_tag;
+  logic [L1_WAYS-1:0]  vn2_way_mask;
+  logic [L1_WAY_W-1:0] vn2_way;
+  assign vn2_set = line_l1_index(vn2_msg_i.addr);
+  assign vn2_tag = line_l1_tag(vn2_msg_i.addr);
+  always_comb begin
+    vn2_way_mask = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      vn2_way_mask[w] = (state_q[vn2_set][w] != L1_I) && (tag_q[vn2_set][w] == vn2_tag);
+    end
+    vn2_way = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      if (vn2_way_mask[w]) vn2_way = L1_WAY_W'(w);
+    end
+  end
+
+  l1_coh_fsm u_vn2_fsm (
+    .state_i (state_q[vn2_set][vn2_way]),
+    .event_i (vn2_event),
+    .next_state_o (vn2_next),
+    .action_o (vn2_act)
+  );
+
+  // The table has IM_A and SM_A decrement and stay. Promotion to M when ack_cnt
+  // reaches zero is done here, not at retirement, so a forward arriving next
+  // cycle sees M. Also covers the early-ack race (R1): if acks overtook the
+  // data, ack_cnt is negative and the ack count brings it to zero, so IM_AD +
+  // Data[ack>0] goes straight to M without resting in IM_A.
+  logic signed [ACK_CNT_W-1:0] vn2_ack_next;
+  l1_state_e                   vn2_state_eff;
+
+  logic vn2_complete;
+
+  always_comb begin
+    vn2_ack_next = vn2_hit ? mshr[vn2_idx].ack_cnt : '0;
+    if (vn2_act.ack_add) begin
+      vn2_ack_next = vn2_ack_next + ACK_CNT_W'(vn2_msg_i.ack_count);
+    end
+    if (vn2_act.ack_dec) begin
+      vn2_ack_next = vn2_ack_next - ACK_CNT_W'(1);
+    end
+    vn2_state_eff = vn2_next;
+    vn2_complete  = vn2_act.complete;
+    if (((vn2_next == L1_IM_A) || (vn2_next == L1_SM_A)) && (vn2_ack_next == '0)) begin
+      vn2_state_eff = L1_M;
+      vn2_complete  = 1'b1;
+    end
+  end
+
+  // ---- VN1 in: forwards, invalidations, Put-Acks. May stall. ----
+  logic [L1_IDX_W-1:0]     vn1_set;
+  logic [L1_TAG_W-1:0]     vn1_tag;
+  logic [L1_WAYS-1:0]      vn1_hit_way;
+  logic                    vn1_in_array;
+  logic [L1_WAY_W-1:0]     vn1_way;
+  logic [MSHR_ENTRIES-1:0] vn1_match;
+  logic                    vn1_in_mshr;
+  logic [MSHR_IDX_W-1:0]   vn1_idx;
+  typedef enum logic [1:0] {
+    V1_IDLE = 2'd0,
+    V1_READ = 2'd1,
+    V1_SEND = 2'd2
+  } vn1_fsm_e;
+
+  vn1_fsm_e              vn1_fsm_q;
+  coh_msg_t              vn1_msg_q;
+  logic [LINE_W-1:0]     vn1_line_q;
+  logic [L1_WAY_W-1:0]   vn1_way_q;
+
+  l1_state_e               vn1_state;
+  l1_event_e               vn1_event;
+  l1_state_e               vn1_next;
+  l1_action_t              vn1_act;
+
+  assign vn1_set = line_l1_index(vn1_msg_i.addr);
+  assign vn1_tag = line_l1_tag(vn1_msg_i.addr);
+
+  always_comb begin
+    vn1_hit_way = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      vn1_hit_way[w] = (state_q[vn1_set][w] != L1_I) && (tag_q[vn1_set][w] == vn1_tag);
+    end
+    vn1_way = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      if (vn1_hit_way[w]) vn1_way = L1_WAY_W'(w);
+    end
+    // Eviction entries only. A line with a miss outstanding also has an MSHR,
+    // but its state is in the array; the entry's state field is unused and
+    // would read as I for a line in IS_D or SM_AD.
+    vn1_match = '0;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      vn1_match[i] = mshr[i].valid && mshr[i].is_evict &&
+                     (mshr[i].addr == vn1_msg_i.addr);
+    end
+    vn1_idx = '0;
+    for (int unsigned i = MSHR_ENTRIES; i > 0; i--) begin
+      if (vn1_match[i - 1]) vn1_idx = MSHR_IDX_W'(i - 1);
+    end
+  end
+
+  assign vn1_in_array = |vn1_hit_way;
+  // Only an eviction keeps its state in the MSHR; every other state, transient
+  // included, is in the array. The victim way is invalidated when the eviction
+  // is allocated, so a line is either resident (array) or being evicted (MSHR).
+  assign vn1_in_mshr = |vn1_match;
+  assign vn1_state = vn1_in_mshr ? mshr[vn1_idx].state
+                   : vn1_in_array ? state_q[vn1_set][vn1_way]
+                   : L1_I;
+
+  always_comb begin
+    vn1_event = EV_INV;
+    unique case (vn1_msg_i.msg_type)
+      MSG_FWD_GETS: vn1_event = EV_FWD_GETS;
+      MSG_FWD_GETM: vn1_event = EV_FWD_GETM;
+      MSG_RECALL:     vn1_event = EV_FWD_GETM; // reuses the Fwd-GetM arc
+      MSG_INV:        vn1_event = EV_INV;
+      MSG_RECALL_INV: vn1_event = EV_INV;      // reuses the Inv arc
+      MSG_PUT_ACK:  vn1_event = EV_PUT_ACK;
+      default: begin
+        vn1_event = EV_INV;
+`ifndef SYNTHESIS
+        if (vn1_valid_i) begin
+          $error("l1_cache: tile %0d got VN1 message type %0d", tile_id_i, vn1_msg_i.msg_type);
+        end
+`endif
+      end
+    endcase
+  end
+
+  l1_coh_fsm u_vn1_fsm (
+    .state_i (vn1_state),
+    .event_i (vn1_event),
+    .next_state_o (vn1_next),
+    .action_o (vn1_act)
+  );
+
+  // ---- Retirement ----
+  logic [MSHR_ENTRIES-1:0] retire_req;
+  logic                    retire_valid;
+  logic [MSHR_IDX_W-1:0]   retire_idx;
+  logic                    retire_now;
+
+  always_comb begin
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      // a data transaction retires when its data has arrived and no acks
+      // remain; an eviction retires on its Put-Ack
+      retire_req[i] = mshr[i].valid && mshr[i].done;
+    end
+  end
+
+  rr_arbiter #(.N(MSHR_ENTRIES)) u_retire_arb (
+    .clk (clk), .rst_n (rst_n),
+    .req_i (retire_req), .take_i (retire_now),
+    .gnt_o (), .gnt_valid_o (retire_valid), .gnt_idx_o (retire_idx)
+  );
+
+  // ---- Core pipeline ----
+  logic                   s1_valid_q;
+  logic [ADDR_W-1:0]      s1_addr_q;
+  core_op_e               s1_op_q;
+  logic [WORD_W-1:0]      s1_wdata_q;
+  logic [BE_W-1:0]        s1_be_q;
+  logic [CORE_TAG_W-1:0]  s1_tag_q;
+
+  logic                   rpl_valid_q;
+  logic [ADDR_W-1:0]      rpl_addr_q;
+  core_op_e               rpl_op_q;
+  logic [WORD_W-1:0]      rpl_wdata_q;
+  logic [BE_W-1:0]        rpl_be_q;
+  logic [CORE_TAG_W-1:0]  rpl_tag_q;
+
+  logic                   s2_wr_q;
+  logic [L1_IDX_W-1:0]    s2_set_q;
+  logic [L1_WAY_W-1:0]    s2_way_q;
+  logic [LINE_W-1:0]      s2_line_q;
+
+  logic                   array_free;
+  logic                   s0_issue;
+  // declared here because array_free and core_req_ready_o below use them (slang
+  // requires declare-before-use)
+  logic                   vn1_take;
+  logic                   vn1_needs_array;
+  logic                   fill_writes_array;
+  logic                   s1_replay;
+  logic                   s1_resp;
+  logic                   s1_alloc;
+  logic                   s1_evict;
+
+  logic [ADDR_W-1:0]      s0_addr;
+  core_op_e               s0_op;
+  logic [WORD_W-1:0]      s0_wdata;
+  logic [BE_W-1:0]        s0_be;
+  logic [CORE_TAG_W-1:0]  s0_tag;
+
+  always_comb begin
+    if (rpl_valid_q) begin
+      s0_addr = rpl_addr_q; s0_op = rpl_op_q; s0_wdata = rpl_wdata_q;
+      s0_be = rpl_be_q; s0_tag = rpl_tag_q;
+    end else begin
+      s0_addr = core_addr_i; s0_op = core_op_i; s0_wdata = core_wdata_i;
+      s0_be = core_be_i; s0_tag = core_tag_i;
+    end
+  end
+
+  logic [L1_IDX_W-1:0]    s1_set;
+  logic [L1_TAG_W-1:0]    s1_tag;
+  logic [WORD_SEL_W-1:0]  s1_word;
+  logic [L1_WAYS-1:0]     s1_hit_way;
+  logic                   s1_hit;
+  logic [L1_WAY_W-1:0]    s1_hit_idx;
+  logic [L1_WAY_W-1:0]    s1_victim;
+  logic                   s1_victim_ok;
+  logic [L1_WAYS-1:0]     set_reserved;
+  logic [LINE_W-1:0]      s1_hit_line;
+  logic [LINE_W-1:0]      s1_victim_line;
+  logic [LINE_W-1:0]      s1_merged;
+  logic [WORD_W-1:0]      s1_rword;
+  l1_state_e              s1_state;
+  l1_event_e              s1_event;
+  l1_state_e              s1_next;
+  l1_action_t             s1_act;
+
+  assign s1_set   = addr_l1_index(s1_addr_q);
+  assign s1_tag   = addr_l1_tag(s1_addr_q);
+  assign s1_word  = addr_word_sel(s1_addr_q);
+  assign s1_event = (s1_op_q == OP_ST) ? EV_STORE : EV_LOAD;
+
+  always_comb begin
+    s1_hit_way = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      s1_hit_way[w] = (state_q[s1_set][w] != L1_I) && (tag_q[s1_set][w] == s1_tag);
+    end
+    s1_hit_idx = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      if (s1_hit_way[w]) s1_hit_idx = L1_WAY_W'(w);
+    end
+  end
+  assign s1_hit   = |s1_hit_way;
+  // the array holds transient states too, so this is the line's state whether
+  // it is stable, filling or upgrading
+  assign s1_state = s1_hit ? state_q[s1_set][s1_hit_idx] : L1_I;
+
+  l1_coh_fsm u_s1_fsm (
+    .state_i (s1_state), .event_i (s1_event),
+    .next_state_o (s1_next), .action_o (s1_act)
+  );
+
+  always_comb begin
+    set_reserved = '0;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      if (mshr[i].valid && !mshr[i].is_evict &&
+          (line_l1_index(mshr[i].addr) == s1_set)) begin
+        set_reserved[mshr[i].victim_way] = 1'b1;
+      end
+    end
+  end
+
+  always_comb begin
+    s1_victim    = L1_WAY_W'(plru_q[s1_set]);
+    s1_victim_ok = 1'b0;
+    if (!set_reserved[L1_WAY_W'(plru_q[s1_set])]) begin
+      s1_victim    = L1_WAY_W'(plru_q[s1_set]);
+      s1_victim_ok = 1'b1;
+    end else begin
+      for (int unsigned w = L1_WAYS; w > 0; w--) begin
+        if (!set_reserved[w - 1]) begin
+          s1_victim    = L1_WAY_W'(w - 1);
+          s1_victim_ok = 1'b1;
+        end
+      end
+    end
+  end
+
+  assign s1_hit_line = (s2_wr_q && (s2_set_q == s1_set) && (s2_way_q == s1_hit_idx))
+                       ? s2_line_q : data_rdata[s1_hit_idx];
+  assign s1_victim_line = (s2_wr_q && (s2_set_q == s1_set) && (s2_way_q == s1_victim))
+                          ? s2_line_q : data_rdata[s1_victim];
+
+  always_comb begin
+    s1_merged = s1_hit_line;
+    for (int unsigned b = 0; b < BE_W; b++) begin
+      if (s1_be_q[b]) begin
+        s1_merged[s1_word * WORD_W + b * 8 +: 8] = s1_wdata_q[b * 8 +: 8];
+      end
+    end
+  end
+
+  assign s1_rword = (s1_op_q == OP_ST)
+                    ? s1_merged  [s1_word * WORD_W +: WORD_W]
+                    : s1_hit_line[s1_word * WORD_W +: WORD_W];
+
+  // the victim's state decides which Put to send
+  l1_state_e    victim_state;
+  l1_event_e    victim_event;
+  l1_state_e    victim_next;
+  l1_action_t   victim_act;
+  assign victim_state = state_q[s1_set][s1_victim];
+  assign victim_event = EV_EVICT;
+
+  l1_coh_fsm u_victim_fsm (
+    .state_i (victim_state), .event_i (victim_event),
+    .next_state_o (victim_next), .action_o (victim_act)
+  );
+
+  logic mshr_addr_busy;
+  assign mshr_lookup_addr = addr_line(s1_addr_q);
+  assign mshr_addr_busy   = mshr_lookup_hit;
+
+  // a victim with a transaction in flight cannot be evicted again
+  logic [MSHR_ENTRIES-1:0] victim_busy_match;
+  logic                    victim_busy;
+  always_comb begin
+    victim_busy_match = '0;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      victim_busy_match[i] = mshr[i].valid &&
+        (mshr[i].addr == l1_line_addr(tag_q[s1_set][s1_victim], s1_set));
+    end
+    victim_busy = |victim_busy_match;
+  end
+
+  logic needs_evict;
+  assign needs_evict = !s1_hit && s1_victim_ok &&
+                       (state_q[s1_set][s1_victim] != L1_I);
+
+  // The VN1 path owns the line it is working on; S1 must keep off it. Both read
+  // a line's state combinationally and write it at the same edge, and S1's
+  // writes come later in the always_ff, so S1 would win. Two cases:
+  //   - Fwd-GetS taken for a line in M in the same cycle as a hit on it. The
+  //     forward moves the line to S and S1 writes M back. The cache later
+  //     evicts with PutM a line the others hold shared, and the following Inv
+  //     lands in MI_A, which has no arc for it.
+  //   - Forward taken for the line S1 picked as eviction victim. The eviction
+  //     reads the pre-update state and sends the wrong Put.
+  //
+  // Uses valid, not take: a forward can wait at the input for several cycles
+  // and S1 touching the line in that window is the same bug. take would also
+  // close a combinational loop, since vn1_take depends on retirement, which
+  // depends on S1.
+  //
+  // The request replays. A store must not complete on a line that is being
+  // given away; on the retry it finds the line in S and issues a GetM.
+  //
+  // No livelock: a forward is only blocked by a response, a retirement or an
+  // array write, none of which a replaying request can sustain.
+  logic s1_vn1_conflict;
+  assign s1_vn1_conflict = vn1_valid_i && vn1_in_array && (vn1_set == s1_set) &&
+                           (s1_hit ? (vn1_way == s1_hit_idx)
+                                   : (vn1_way == s1_victim));
+
+  // Same for the response path, the third writer of a line's state. It is a
+  // sink and never blocked, so S1 yields. Case: a load hits a line in SM_AD
+  // (legal, the shared copy is still readable) and writes SM_AD back over the
+  // SM_A that Data + ack count just wrote. The count then reaches zero in a
+  // state with no completion arc and the MSHR never retires.
+  logic s1_vn2_conflict;
+  assign s1_vn2_conflict = vn2_take && vn2_hit && (vn2_set == s1_set) &&
+                           (s1_hit ? (vn2_way == s1_hit_idx)
+                                   : (vn2_way == s1_victim));
+
+  logic s1_coh_conflict;
+  assign s1_coh_conflict = s1_vn1_conflict || s1_vn2_conflict;
+
+  // while the handler is still reading the array for a forward it accepted,
+  // that line is not a replacement candidate
+  logic victim_is_vn1_line;
+  assign victim_is_vn1_line =
+      (vn1_fsm_q != V1_IDLE) && (line_l1_index(vn1_msg_q.addr) == s1_set) &&
+      (vn1_way_q == s1_victim);
+
+  assign array_free = !s2_wr_q && !retire_now && !(vn1_take && vn1_needs_array);
+
+  // A core request is accepted only when nothing of higher priority needs the
+  // pipeline. It needs a coherence transaction whenever the table says to send
+  // GetS or GetM: a miss (from I) or an upgrade (from S, which is a tag hit).
+  logic s1_needs_txn;
+  logic s1_is_upgrade;
+  assign s1_needs_txn  = s1_act.send_gets || s1_act.send_getm;
+  assign s1_is_upgrade = s1_hit && s1_needs_txn;
+
+  assign s1_resp   = s1_valid_q && s1_act.hit && !s1_coh_conflict;
+  assign s1_evict  = s1_valid_q && s1_needs_txn && !s1_is_upgrade &&
+                     s1_victim_ok && needs_evict && !victim_is_vn1_line &&
+                     !s1_coh_conflict &&
+                     !victim_busy && mshr_alloc_ready && vn0_q_wr_ready;
+  assign s1_alloc  = s1_valid_q && s1_needs_txn && !s1_evict &&
+                     (s1_is_upgrade || (s1_victim_ok && !needs_evict)) &&
+                     !s1_coh_conflict &&
+                     !mshr_addr_busy && mshr_alloc_ready && vn0_q_wr_ready;
+  // A request that triggered an eviction still replays: the Put only frees the
+  // way. Replay unless the request was answered or got its own transaction.
+  assign s1_replay = s1_valid_q && !s1_resp && !s1_alloc;
+
+  assign core_req_ready_o = array_free && !rpl_valid_q && !s1_replay;
+  assign s0_issue = array_free && (rpl_valid_q || (core_req_valid_i && core_req_ready_o));
+
+  // ---- MSHR allocation ----
+  always_comb begin
+    mshr_alloc_valid    = s1_evict || s1_alloc;
+    mshr_alloc_is_evict = s1_evict;
+    if (s1_evict) begin
+      mshr_alloc_addr  = l1_line_addr(tag_q[s1_set][s1_victim], s1_set);
+      mshr_alloc_state = victim_next;
+      mshr_alloc_data  = s1_victim_line;
+      mshr_alloc_way   = s1_victim;
+    end else begin
+      mshr_alloc_addr  = addr_line(s1_addr_q);
+      // final state to install at retirement, filled in when the transaction
+      // completes; until then the array holds the transient state
+      mshr_alloc_state = L1_I;
+      mshr_alloc_data  = '0;
+      mshr_alloc_way   = s1_is_upgrade ? s1_hit_idx : s1_victim;
+    end
+    mshr_alloc_op    = s1_op_q;
+    mshr_alloc_wdata = s1_wdata_q;
+    mshr_alloc_be    = s1_be_q;
+    mshr_alloc_word  = s1_word;
+    mshr_alloc_tag   = s1_tag_q;
+  end
+
+  // ---- Outgoing message generation ----
+  coh_msg_t vn0_msg_new;
+  always_comb begin
+    vn0_msg_new = '0;
+    vn0_msg_new.src       = tile_id_i;
+    vn0_msg_new.requester = tile_id_i;
+    if (s1_evict) begin
+      vn0_msg_new.addr = l1_line_addr(tag_q[s1_set][s1_victim], s1_set);
+      vn0_msg_new.dst  = home_of(vn0_msg_new.addr);
+      vn0_msg_new.data = s1_victim_line;
+      if (victim_act.send_putm)      vn0_msg_new.msg_type = MSG_PUTM;
+      else if (victim_act.send_pute) vn0_msg_new.msg_type = MSG_PUTE;
+      else                           vn0_msg_new.msg_type = MSG_PUTS;
+    end else begin
+      vn0_msg_new.addr = addr_line(s1_addr_q);
+      vn0_msg_new.dst  = home_of(vn0_msg_new.addr);
+      vn0_msg_new.msg_type = s1_act.send_getm ? MSG_GETM : MSG_GETS;
+    end
+  end
+
+  assign vn0_q_wr_valid = s1_evict || s1_alloc;
+  assign vn0_q_wr_msg   = vn0_msg_new;
+
+  // VN1 forwards go through a small FSM. M/E + Fwd-GetS sends two messages
+  // (data to the requester, refreshed copy to the directory), and the line has
+  // to be read from the array because the forwarded address is not the one the
+  // core pipeline looked up. The forward takes the array port for a cycle,
+  // ahead of the core.
+  logic                  vn1_send_req_q;   // data to the requester
+  logic                  vn1_send_dir_q;   // refreshed copy to the directory
+  logic                  vn1_send_ack_q;   // Inv-Ack
+
+  logic vn1_needs_line;
+
+  assign vn1_needs_line  = vn1_act.send_data_req || vn1_act.send_data_dir;
+  assign vn1_needs_array = vn1_needs_line && !vn1_in_mshr;
+
+  // a forward is accepted only when everything it needs is available
+  assign vn1_take = (vn1_fsm_q == V1_IDLE) && vn1_valid_i &&
+                    !vn1_act.stall && !vn1_act.illegal &&
+                    !(vn2_take && vn2_hit) &&
+                    !retire_now &&
+                    (!vn1_needs_array || (!s2_wr_q && !fill_writes_array));
+
+  assign vn1_ready_o = vn1_take;
+
+  // outgoing VN2 message, from the latched forward
+  coh_msg_t vn2_msg_new;
+  always_comb begin
+    vn2_msg_new = '0;
+    vn2_msg_new.addr      = vn1_msg_q.addr;
+    vn2_msg_new.src       = tile_id_i;
+    vn2_msg_new.requester = tile_id_i;
+    vn2_msg_new.data      = vn1_line_q;
+    if (vn1_send_ack_q) begin
+      // Inv comes from a cache taking the line, Recall-Inv from the home bank
+      // taking the way back. The ack type says which: a tile can host both and
+      // the network interface routes on type alone.
+      vn2_msg_new.msg_type = (vn1_msg_q.msg_type == MSG_RECALL_INV)
+                             ? MSG_RECALL_ACK : MSG_INV_ACK;
+      vn2_msg_new.dst      = (vn1_msg_q.msg_type == MSG_RECALL_INV)
+                             ? home_of(vn1_msg_q.addr) : vn1_msg_q.requester;
+      vn2_msg_new.data     = '0;
+    end else if (vn1_send_req_q) begin
+      if (vn1_msg_q.msg_type == MSG_RECALL) begin
+        // Recall reuses the Fwd-GetM arc, but the directory is reclaiming the
+        // line, so the reply is WB-Data to the home bank instead of owner data
+        // to a requesting cache.
+        vn2_msg_new.msg_type = MSG_WB_DATA;
+        vn2_msg_new.dst      = home_of(vn1_msg_q.addr);
+      end else begin
+        vn2_msg_new.msg_type = MSG_DATA_OWNER;
+        vn2_msg_new.dst      = vn1_msg_q.requester;
+      end
+    end else begin
+      // refreshed copy for the directory. Always sent on Fwd-GetS from E or M:
+      // the directory cannot tell whether this core upgraded E->M silently.
+      vn2_msg_new.msg_type = MSG_WB_DATA;
+      vn2_msg_new.dst      = home_of(vn1_msg_q.addr);
+    end
+  end
+
+  logic vn1_has_send;
+  assign vn1_has_send = vn1_send_ack_q || vn1_send_req_q || vn1_send_dir_q;
+
+  assign vn2_q_wr_valid = (vn1_fsm_q == V1_SEND) && vn1_has_send;
+  assign vn2_q_wr_msg   = vn2_msg_new;
+
+  // ---- Retire / fill ----
+  logic [L1_IDX_W-1:0]   fill_set;
+  logic [L1_WAY_W-1:0]   fill_way;
+  logic [WORD_SEL_W-1:0] fill_word;
+  logic [LINE_W-1:0]     fill_line;
+
+  assign fill_set  = line_l1_index(mshr[retire_idx].addr);
+  assign fill_way  = mshr[retire_idx].victim_way;
+  assign fill_word = mshr[retire_idx].word_sel;
+
+  always_comb begin
+    fill_line = mshr[retire_idx].data;
+    if (!mshr[retire_idx].is_evict && (mshr[retire_idx].op == OP_ST)) begin
+      for (int unsigned b = 0; b < BE_W; b++) begin
+        if (mshr[retire_idx].be[b]) begin
+          fill_line[fill_word * WORD_W + b * 8 +: 8] = mshr[retire_idx].wdata[b * 8 +: 8];
+        end
+      end
+    end
+  end
+
+  assign retire_now = retire_valid && !s2_wr_q && !s1_resp;
+
+  // ---- data array arbitration: S2 store write, then fill, then lookup ----
+  // an upgrade's line is already resident with its data; only a fill is written
+  logic retire_is_fill;
+  assign retire_is_fill = retire_now && !mshr[retire_idx].is_evict &&
+                          mshr[retire_idx].data_valid;
+  assign fill_writes_array = retire_is_fill;
+
+  always_comb begin
+    data_addr  = addr_l1_index(s0_addr);
+    data_wdata = '0;
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      data_en[w] = 1'b0;
+      data_we[w] = 1'b0;
+    end
+    if (s2_wr_q) begin
+      data_addr = s2_set_q; data_wdata = s2_line_q;
+      data_en[s2_way_q] = 1'b1; data_we[s2_way_q] = 1'b1;
+    end else if (fill_writes_array) begin
+      data_addr = fill_set; data_wdata = fill_line;
+      data_en[fill_way] = 1'b1; data_we[fill_way] = 1'b1;
+    end else if (vn1_take && vn1_needs_array) begin
+      // a forward reads the line it names, not the line the core pipeline
+      // looked up; S0 does not issue this cycle
+      data_addr = vn1_set;
+      for (int unsigned w = 0; w < L1_WAYS; w++) data_en[w] = 1'b1;
+    end else if (s0_issue) begin
+      data_addr = addr_l1_index(s0_addr);
+      for (int unsigned w = 0; w < L1_WAYS; w++) data_en[w] = 1'b1;
+    end
+  end
+
+  // ---- MSHR update arbitration: VN2 first (cannot be refused), then VN1 ----
+  always_comb begin
+    mshr_upd_valid     = 1'b0;
+    mshr_upd_idx       = '0;
+    mshr_upd_set_state = 1'b0;
+    mshr_upd_state     = L1_I;
+    mshr_upd_set_data  = 1'b0;
+    mshr_upd_data      = '0;
+    mshr_upd_ack_dec   = 1'b0;
+    mshr_upd_ack_add   = 1'b0;
+    mshr_upd_ack_val   = '0;
+    mshr_upd_done      = 1'b0;
+
+    if (vn2_take && vn2_hit) begin
+      mshr_upd_valid     = 1'b1;
+      mshr_upd_idx       = vn2_idx;
+      // only the final state is recorded, once the transaction completes; the
+      // array holds the transient state until then
+      mshr_upd_set_state = vn2_complete;
+      mshr_upd_state     = vn2_state_eff;
+      mshr_upd_done      = vn2_complete;
+      mshr_upd_set_data  = vn2_act.fill_data;
+      mshr_upd_data      = vn2_msg_i.data;
+      mshr_upd_ack_dec   = vn2_act.ack_dec;
+      mshr_upd_ack_add   = vn2_act.ack_add;
+      mshr_upd_ack_val   = ACK_CNT_W'(vn2_msg_i.ack_count);
+    end else if (vn1_take && vn1_in_mshr) begin
+      // only an eviction keeps its state in the MSHR
+      mshr_upd_valid     = 1'b1;
+      mshr_upd_idx       = vn1_idx;
+      mshr_upd_set_state = 1'b1;
+      mshr_upd_state     = vn1_next;
+      mshr_upd_done      = vn1_act.complete;
+    end
+  end
+
+  assign mshr_free_valid = retire_now;
+  assign mshr_free_idx   = retire_idx;
+
+  // ---- Sequential ----
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      s1_valid_q <= 1'b0; s1_addr_q <= '0; s1_op_q <= OP_LD;
+      s1_wdata_q <= '0; s1_be_q <= '0; s1_tag_q <= '0;
+      rpl_valid_q <= 1'b0; rpl_addr_q <= '0; rpl_op_q <= OP_LD;
+      rpl_wdata_q <= '0; rpl_be_q <= '0; rpl_tag_q <= '0;
+      s2_wr_q <= 1'b0; s2_set_q <= '0; s2_way_q <= '0; s2_line_q <= '0;
+      vn1_fsm_q <= V1_IDLE; vn1_msg_q <= '0; vn1_line_q <= '0;
+      vn1_way_q <= '0; vn1_send_req_q <= 1'b0; vn1_send_dir_q <= 1'b0;
+      vn1_send_ack_q <= 1'b0;
+      core_resp_valid_o <= 1'b0; core_resp_tag_o <= '0; core_resp_rdata_o <= '0;
+      for (int unsigned s = 0; s < L1_SETS; s++) begin
+        plru_q[s] <= 1'b0;
+        for (int unsigned w = 0; w < L1_WAYS; w++) begin
+          state_q[s][w] <= L1_I;
+          tag_q[s][w]   <= '0;
+        end
+      end
+    end else begin
+      core_resp_valid_o <= 1'b0;
+      s2_wr_q           <= 1'b0;
+      if (rpl_valid_q && s0_issue) rpl_valid_q <= 1'b0;
+
+      // ---- VN1 forward FSM ----
+      unique case (vn1_fsm_q)
+        V1_IDLE: begin
+          if (vn1_take) begin
+            vn1_msg_q      <= vn1_msg_i;
+            vn1_way_q      <= vn1_way;
+            vn1_send_req_q <= vn1_act.send_data_req;
+            vn1_send_dir_q <= vn1_act.send_data_dir;
+            vn1_send_ack_q <= vn1_act.send_inv_ack;
+            // state updates on acceptance, so a second forward for the same
+            // line sees the new state
+            if (!vn1_in_mshr && vn1_in_array) begin
+              state_q[vn1_set][vn1_way] <= vn1_next;
+            end
+            if (vn1_needs_line && vn1_in_mshr) begin
+              vn1_line_q <= mshr[vn1_idx].data;
+              vn1_fsm_q  <= V1_SEND;
+            end else if (vn1_needs_array) begin
+              vn1_fsm_q <= V1_READ;
+            end else if (vn1_act.send_inv_ack) begin
+              vn1_fsm_q <= V1_SEND;
+            end
+            // Put-Ack and anything else with no send finishes here
+          end
+        end
+
+        V1_READ: begin
+          vn1_line_q <= data_rdata[vn1_way_q];
+          vn1_fsm_q  <= V1_SEND;
+        end
+
+        V1_SEND: begin
+          if (vn1_has_send) begin
+            if (vn2_q_wr_ready) begin
+              if (vn1_send_ack_q)      vn1_send_ack_q <= 1'b0;
+              else if (vn1_send_req_q) vn1_send_req_q <= 1'b0;
+              else                     vn1_send_dir_q <= 1'b0;
+            end
+          end else begin
+            vn1_fsm_q <= V1_IDLE;
+          end
+        end
+
+        default: begin
+          vn1_fsm_q <= V1_IDLE;
+`ifndef SYNTHESIS
+          $error("l1_cache: tile %0d illegal VN1 state", tile_id_i);
+`endif
+        end
+      endcase
+
+      // ---- VN2: advance the array's transient state ----
+      if (vn2_take && vn2_hit && !vn2_complete) begin
+        state_q[vn2_set][vn2_way] <= vn2_state_eff;
+      end
+
+      // ---- Retire ----
+      if (retire_now) begin
+        if (!mshr[retire_idx].is_evict) begin
+          // data and stable state are written together, so nothing sees state M
+          // with the old line's data
+          state_q[fill_set][fill_way] <= mshr[retire_idx].state;
+          tag_q[fill_set][fill_way]   <= line_l1_tag(mshr[retire_idx].addr);
+          plru_q[fill_set]            <= ~fill_way[0];
+          core_resp_valid_o           <= 1'b1;
+          core_resp_tag_o             <= mshr[retire_idx].core_tag;
+          core_resp_rdata_o           <= fill_line[fill_word * WORD_W +: WORD_W];
+        end
+      end
+
+      // ---- S1 ----
+      if (s1_resp) begin
+        plru_q[s1_set]    <= ~s1_hit_idx[0];
+        core_resp_valid_o <= 1'b1;
+        core_resp_tag_o   <= s1_tag_q;
+        core_resp_rdata_o <= s1_rword;
+        state_q[s1_set][s1_hit_idx] <= s1_next;
+        if (s1_op_q == OP_ST) begin
+          s2_wr_q   <= 1'b1;
+          s2_set_q  <= s1_set;
+          s2_way_q  <= s1_hit_idx;
+          s2_line_q <= s1_merged;
+        end
+      end
+
+      if (s1_evict) begin
+        // the victim leaves the array when its Put is issued; its transient
+        // state moves to the eviction MSHR
+        state_q[s1_set][s1_victim] <= L1_I;
+        plru_q[s1_set]             <= ~s1_victim[0];
+      end
+
+      if (s1_alloc) begin
+        if (s1_is_upgrade) begin
+          // line stays resident and readable; only its state changes
+          state_q[s1_set][s1_hit_idx] <= s1_next;
+          plru_q[s1_set]              <= ~s1_hit_idx[0];
+        end else begin
+          // claim the way now with the transient state, so a forward for this
+          // line finds it while the fill is in flight
+          tag_q[s1_set][s1_victim]   <= s1_tag;
+          state_q[s1_set][s1_victim] <= s1_next;
+          plru_q[s1_set]             <= ~s1_victim[0];
+        end
+      end
+
+      if (s1_replay) begin
+        rpl_valid_q <= 1'b1;
+        rpl_addr_q  <= s1_addr_q; rpl_op_q <= s1_op_q;
+        rpl_wdata_q <= s1_wdata_q; rpl_be_q <= s1_be_q; rpl_tag_q <= s1_tag_q;
+      end
+
+      // ---- S0 -> S1 ----
+      if (array_free) begin
+        s1_valid_q <= s0_issue;
+        if (s0_issue) begin
+          s1_addr_q <= s0_addr; s1_op_q <= s0_op; s1_wdata_q <= s0_wdata;
+          s1_be_q <= s0_be; s1_tag_q <= s0_tag;
+        end
+      end else begin
+        s1_valid_q <= 1'b0;
+      end
+    end
+  end
+
+  always_comb begin
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      dbg_state_o[w] = 4'(state_q[dbg_set_i][w]);
+      dbg_tag_o[w]   = tag_q[dbg_set_i][w];
+    end
+  end
+  always_comb begin
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      dbg_mshr_valid_o[i] = mshr[i].valid;
+    end
+  end
+
+`ifndef SYNTHESIS
+  a_one_hit_way : assert property (@(posedge clk) disable iff (!rst_n)
+    s1_valid_q |-> $onehot0(s1_hit_way))
+    else $error("l1_cache: tile %0d has one line in two ways at set %0d", tile_id_i, s1_set);
+
+  a_vn2_event_legal : assert property (@(posedge clk) disable iff (!rst_n)
+    (vn2_take && vn2_hit) |-> !vn2_act.illegal)
+    else $error("l1_cache: tile %0d illegal VN2 event %0d in state %0d", tile_id_i, vn2_event, mshr[vn2_idx].state);
+
+  a_vn1_event_legal : assert property (@(posedge clk) disable iff (!rst_n)
+    vn1_valid_i |-> !vn1_act.illegal)
+    else $error("l1_cache: tile %0d illegal VN1 event %0d in state %0d (a forward into II_A is R8, a directory bug)", tile_id_i, vn1_event, vn1_state);
+
+  a_vn2_always_lands : assert property (@(posedge clk) disable iff (!rst_n)
+    vn2_take |-> vn2_hit)
+    else $error("l1_cache: tile %0d VN2 response for line %0h with no MSHR", tile_id_i, vn2_msg_i.addr);
+
+  // $signed is required: a member read from a packed struct does not reliably
+  // keep its signedness, and an unsigned compare sees -1 as 15 and fires on the
+  // early-ack case. Completion tests == 0, so the protocol is not affected.
+  a_ack_never_positive_after_data : assert property (@(posedge clk) disable iff (!rst_n)
+    (vn2_take && vn2_hit && vn2_act.ack_add) |-> ($signed(mshr[vn2_idx].ack_cnt) <= 0))
+    else $error("l1_cache: tile %0d ack count added onto a count of %0d, Data arrived twice", tile_id_i, $signed(mshr[vn2_idx].ack_cnt));
+`endif
+
+endmodule : l1_cache
