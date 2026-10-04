@@ -1,0 +1,45 @@
+{
+  "top": "router",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 83819,
+  "flops": 17770,
+  "area_um2": 11431.36152,
+  "fanout_buffers": 1417,
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 1.27,
+  "critical_path": {
+    "start": "gen_input_unit[2].u_input_unit.vc_out_port_q[1]_$_DFFE_PN0P__Q_1",
+    "end": "gen_out_port[2].gen_out_vc[1].u_credit.credits_q_$_DFFE_PN1P__Q",
+    "levels": 36
+  },
+  "fmax_mhz": 787.4,
+  "worst_stage_ns": 0.084,
+  "worst_stage_fanout": 15,
+  "yosys_seconds": 111.0,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "/home/user/coherent_noc/syn/out/router.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 1.27,
+      "cells": 83819,
+      "area_um2": 11431.36152
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 1.27,
+      "cells": 83819,
+      "area_um2": 11431.36152
+    }
+  ],
+  "corners": {
+    "tt": 1.27,
+    "ss": 1.923
+  }
+}
