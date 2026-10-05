@@ -23,7 +23,7 @@
   "worst_stage_fanout": 15,
   "yosys_seconds": 111.0,
   "liberty": "asap7_rvt_tt.lib",
-  "outdir": "/home/user/coherent_noc/syn/out/router.asap7.tt",
+  "outdir": "syn/out/router.asap7.tt",
   "tried": [
     {
       "target_ps": 250.0,

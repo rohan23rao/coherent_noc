@@ -23,7 +23,7 @@
   "worst_stage_fanout": 16,
   "yosys_seconds": 32.5,
   "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
-  "outdir": "/home/user/coherent_noc/syn/out/tile_nic.sky130.tt",
+  "outdir": "syn/out/tile_nic.sky130.tt",
   "tried": [
     {
       "target_ps": 2500.0,
