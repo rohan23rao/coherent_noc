@@ -27,12 +27,10 @@ module mshr_file
   input  logic [WORD_SEL_W-1:0]         alloc_word_sel_i,
   input  logic [CORE_TAG_W-1:0]         alloc_tag_i,
   input  logic [L1_WAY_W-1:0]           alloc_way_i,
-  input  logic                          alloc_needs_wb_i,
   input  logic                          alloc_is_evict_i,
   // victim's dirty line, held in the entry's data field until the writeback
   // completes
   input  logic [LINE_W-1:0]             alloc_wb_data_i,
-  input  logic [LINE_ADDR_W-1:0]        alloc_wb_addr_i,
   output logic [MSHR_IDX_W-1:0]         alloc_idx_o,
 
   // ---- CAM lookup ----
@@ -138,11 +136,8 @@ module mshr_file
           mshr_q[i].word_sel   <= alloc_word_sel_i;
           mshr_q[i].core_tag   <= alloc_tag_i;
           mshr_q[i].victim_way <= alloc_way_i;
-          mshr_q[i].needs_wb   <= alloc_needs_wb_i;
-          mshr_q[i].wb_addr    <= alloc_wb_addr_i;
           mshr_q[i].is_evict   <= alloc_is_evict_i;
           mshr_q[i].done       <= 1'b0;
-          mshr_q[i].fwd_pend   <= '0;
         end
 
         if (upd_sel[i]) begin

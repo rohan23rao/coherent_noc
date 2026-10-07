@@ -310,11 +310,8 @@ package coh_pkg;
     logic [WORD_SEL_W-1:0]         word_sel;    // word of the line the core asked for
     logic [CORE_TAG_W-1:0]         core_tag;
     logic [L1_WAY_W-1:0]           victim_way;
-    logic                          needs_wb;     // victim was dirty
-    logic [LINE_ADDR_W-1:0]        wb_addr;      // victim's line address
     logic                          is_evict;     // Put transaction
     logic                          done;         // finished, ready to retire
-    logic [2:0]                    fwd_pend;     // deferred forward
   } mshr_e;
 
   // ---- directory transaction buffer entry ----
