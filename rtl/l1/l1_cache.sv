@@ -96,12 +96,14 @@ module l1_cache
   logic                data_en   [L1_WAYS];
   logic                data_we   [L1_WAYS];
   logic [LINE_W-1:0]   data_wdata;
+  logic [LINE_W/8-1:0] data_wmask;
   logic [LINE_W-1:0]   data_rdata[L1_WAYS];
 
   for (genvar w = 0; w < int'(L1_WAYS); w++) begin : gen_way
     sram_1rw #(.WIDTH(LINE_W), .DEPTH(L1_SETS)) u_data (
       .clk (clk), .en_i (data_en[w]), .we_i (data_we[w]),
-      .addr_i (data_addr), .wdata_i (data_wdata), .rdata_o (data_rdata[w])
+      .addr_i (data_addr), .wdata_i (data_wdata), .wmask_i (data_wmask),
+      .rdata_o (data_rdata[w])
     );
   end
 
@@ -182,8 +184,8 @@ module l1_cache
   logic [MSHR_IDX_W-1:0]      mshr_upd_idx;
   logic                       mshr_upd_set_state;
   l1_state_e                  mshr_upd_state;
-  logic                       mshr_upd_set_data;
-  logic [LINE_W-1:0]          mshr_upd_data;
+  logic                       mshr_upd_set_word;
+  logic [WORD_W-1:0]          mshr_upd_word;
   logic                       mshr_upd_ack_dec;
   logic                       mshr_upd_ack_add;
   logic signed [ACK_CNT_W-1:0] mshr_upd_ack_val;
@@ -208,7 +210,7 @@ module l1_cache
     .lookup_idx_o (),
     .upd_valid_i (mshr_upd_valid), .upd_idx_i (mshr_upd_idx),
     .upd_set_state_i (mshr_upd_set_state), .upd_state_i (mshr_upd_state),
-    .upd_set_data_i (mshr_upd_set_data), .upd_data_i (mshr_upd_data),
+    .upd_set_word_i (mshr_upd_set_word), .upd_word_i (mshr_upd_word),
     .upd_ack_dec_i (mshr_upd_ack_dec), .upd_ack_add_i (mshr_upd_ack_add),
     .upd_ack_val_i (mshr_upd_ack_val), .upd_done_i (mshr_upd_done),
     .free_valid_i (mshr_free_valid), .free_idx_i (mshr_free_idx),
@@ -442,10 +444,42 @@ module l1_cache
   logic [BE_W-1:0]        rpl_be_q;
   logic [CORE_TAG_W-1:0]  rpl_tag_q;
 
+  // S2: a store's bytes on their way into the data array
   logic                   s2_wr_q;
   logic [L1_IDX_W-1:0]    s2_set_q;
   logic [L1_WAY_W-1:0]    s2_way_q;
-  logic [LINE_W-1:0]      s2_line_q;
+  logic [WORD_SEL_W-1:0]  s2_word_q;
+  logic [WORD_W-1:0]      s2_wdata_q;
+  logic [BE_W-1:0]        s2_be_q;
+
+  // Fill buffer. A line arriving on VN2 is registered here and written to its
+  // way in the next cycle, ahead of everything else, so one entry is enough
+  // even with data arriving back to back. The way was claimed when the miss
+  // was issued and stays in a transient state until the MSHR retires, so
+  // nothing reads the line in between.
+  logic                   fb_valid_q;
+  logic [L1_IDX_W-1:0]    fb_set_q;
+  logic [L1_WAY_W-1:0]    fb_way_q;
+  logic [LINE_W-1:0]      fb_line_q;
+
+  // a store write that lost the array port to a fill waits a cycle; S1 and
+  // retirement do nothing meanwhile, so the S2 register is not overwritten
+  logic                   s2_hold;
+  assign s2_hold = s2_wr_q && fb_valid_q;
+
+  // a line with a store's bytes laid over it
+  function automatic logic [LINE_W-1:0] put_bytes(
+      input logic [LINE_W-1:0]     line,
+      input logic [WORD_SEL_W-1:0] word,
+      input logic [WORD_W-1:0]     wdata,
+      input logic [BE_W-1:0]       be);
+    logic [LINE_W-1:0] r;
+    r = line;
+    for (int unsigned b = 0; b < BE_W; b++) begin
+      if (be[b]) r[word * WORD_W + b * 8 +: 8] = wdata[b * 8 +: 8];
+    end
+    return r;
+  endfunction
 
   logic                   array_free;
   logic                   s0_issue;
@@ -453,7 +487,6 @@ module l1_cache
   // requires declare-before-use)
   logic                   vn1_take;
   logic                   vn1_needs_array;
-  logic                   fill_writes_array;
   logic                   s1_replay;
   logic                   s1_resp;
   logic                   s1_alloc;
@@ -486,7 +519,9 @@ module l1_cache
   logic [L1_WAYS-1:0]     set_reserved;
   logic [LINE_W-1:0]      s1_hit_line;
   logic [LINE_W-1:0]      s1_victim_line;
-  logic [LINE_W-1:0]      s1_merged;
+  logic [WORD_W-1:0]      s1_hit_word;
+  logic [WORD_W-1:0]      s1_merged;
+  logic [LINE_W-1:0]      s2_fwd [L1_WAYS];
   logic [WORD_W-1:0]      s1_rword;
   l1_state_e              s1_state;
   l1_event_e              s1_event;
@@ -544,23 +579,27 @@ module l1_cache
     end
   end
 
-  assign s1_hit_line = (s2_wr_q && (s2_set_q == s1_set) && (s2_way_q == s1_hit_idx))
-                       ? s2_line_q : data_rdata[s1_hit_idx];
-  assign s1_victim_line = (s2_wr_q && (s2_set_q == s1_set) && (s2_way_q == s1_victim))
-                          ? s2_line_q : data_rdata[s1_victim];
-
+  // S1 read the array a cycle ago; a store still in S2 is not in that data
   always_comb begin
-    s1_merged = s1_hit_line;
-    for (int unsigned b = 0; b < BE_W; b++) begin
-      if (s1_be_q[b]) begin
-        s1_merged[s1_word * WORD_W + b * 8 +: 8] = s1_wdata_q[b * 8 +: 8];
+    for (int unsigned w = 0; w < L1_WAYS; w++) begin
+      s2_fwd[w] = data_rdata[w];
+      if (s2_wr_q && (s2_set_q == s1_set) && (s2_way_q == L1_WAY_W'(w))) begin
+        s2_fwd[w] = put_bytes(data_rdata[w], s2_word_q, s2_wdata_q, s2_be_q);
       end
     end
   end
+  assign s1_hit_line    = s2_fwd[s1_hit_idx];
+  assign s1_victim_line = s2_fwd[s1_victim];
+  assign s1_hit_word    = s1_hit_line[s1_word * WORD_W +: WORD_W];
 
-  assign s1_rword = (s1_op_q == OP_ST)
-                    ? s1_merged  [s1_word * WORD_W +: WORD_W]
-                    : s1_hit_line[s1_word * WORD_W +: WORD_W];
+  always_comb begin
+    s1_merged = s1_hit_word;
+    for (int unsigned b = 0; b < BE_W; b++) begin
+      if (s1_be_q[b]) s1_merged[b * 8 +: 8] = s1_wdata_q[b * 8 +: 8];
+    end
+  end
+
+  assign s1_rword = (s1_op_q == OP_ST) ? s1_merged : s1_hit_word;
 
   // the victim's state decides which Put to send
   l1_state_e    victim_state;
@@ -644,7 +683,7 @@ module l1_cache
       (vn1_fsm_q != V1_IDLE) && (line_l1_index(vn1_msg_q.addr) == s1_set) &&
       (vn1_way_q == s1_victim);
 
-  assign array_free = !s2_wr_q && !retire_now && !(vn1_take && vn1_needs_array);
+  assign array_free = !s2_wr_q && !fb_valid_q && !(vn1_take && vn1_needs_array);
 
   // A core request is accepted only when nothing of higher priority needs the
   // pipeline. It needs a coherence transaction whenever the table says to send
@@ -654,13 +693,13 @@ module l1_cache
   assign s1_needs_txn  = s1_act.send_gets || s1_act.send_getm;
   assign s1_is_upgrade = s1_hit && s1_needs_txn;
 
-  assign s1_resp   = s1_valid_q && s1_act.hit && !s1_coh_conflict;
-  assign s1_evict  = s1_valid_q && s1_needs_txn && !s1_is_upgrade &&
+  assign s1_resp   = s1_valid_q && s1_act.hit && !s1_coh_conflict && !s2_hold;
+  assign s1_evict  = s1_valid_q && s1_needs_txn && !s1_is_upgrade && !s2_hold &&
                      s1_victim_ok && needs_evict && !victim_is_vn1_line &&
                      !s1_coh_conflict &&
                      (!victim_has_line || wb_avail) &&
                      !victim_busy && mshr_alloc_ready && vn0_q_wr_ready;
-  assign s1_alloc  = s1_valid_q && s1_needs_txn && !s1_evict &&
+  assign s1_alloc  = s1_valid_q && s1_needs_txn && !s1_evict && !s2_hold &&
                      (s1_is_upgrade || (s1_victim_ok && !needs_evict)) &&
                      !s1_coh_conflict &&
                      !mshr_addr_busy && mshr_alloc_ready && vn0_q_wr_ready;
@@ -736,7 +775,7 @@ module l1_cache
                     !vn1_act.stall && !vn1_act.illegal &&
                     !(vn2_take && vn2_hit) &&
                     !retire_now &&
-                    (!vn1_needs_array || (!s2_wr_q && !fill_writes_array));
+                    (!vn1_needs_array || (!s2_wr_q && !fb_valid_q));
 
   assign vn1_ready_o = vn1_take;
 
@@ -785,46 +824,46 @@ module l1_cache
   // ---- Retire / fill ----
   logic [L1_IDX_W-1:0]   fill_set;
   logic [L1_WAY_W-1:0]   fill_way;
-  logic [WORD_SEL_W-1:0] fill_word;
-  logic [LINE_W-1:0]     fill_line;
+  logic                  retire_is_store;
 
   assign fill_set  = line_l1_index(mshr[retire_idx].addr);
   assign fill_way  = mshr[retire_idx].victim_way;
-  assign fill_word = mshr[retire_idx].word_sel;
+  assign retire_is_store = !mshr[retire_idx].is_evict && (mshr[retire_idx].op == OP_ST);
 
+  // The line itself went to the array when it arrived. Retirement installs
+  // the stable state, answers the core and, for a store, sends the store's
+  // bytes through S2. It shares the response port and S2 with S1.
+  assign retire_now = retire_valid && !s1_resp && !s2_hold;
+
+  // word handed back to the core, with a store's bytes merged in. Kept in the
+  // MSHR's wdata field, which a store only needs for these same bytes.
+  logic [WORD_W-1:0] vn2_word;
   always_comb begin
-    fill_line = mshr[retire_idx].data;
-    if (!mshr[retire_idx].is_evict && (mshr[retire_idx].op == OP_ST)) begin
+    vn2_word = vn2_msg_i.data[mshr[vn2_idx].word_sel * WORD_W +: WORD_W];
+    if (mshr[vn2_idx].op == OP_ST) begin
       for (int unsigned b = 0; b < BE_W; b++) begin
-        if (mshr[retire_idx].be[b]) begin
-          fill_line[fill_word * WORD_W + b * 8 +: 8] = mshr[retire_idx].wdata[b * 8 +: 8];
-        end
+        if (mshr[vn2_idx].be[b]) vn2_word[b * 8 +: 8] = mshr[vn2_idx].wdata[b * 8 +: 8];
       end
     end
   end
 
-  assign retire_now = retire_valid && !s2_wr_q && !s1_resp;
-
-  // ---- data array arbitration: S2 store write, then fill, then lookup ----
-  // an upgrade's line is already resident with its data; only a fill is written
-  logic retire_is_fill;
-  assign retire_is_fill = retire_now && !mshr[retire_idx].is_evict &&
-                          mshr[retire_idx].data_valid;
-  assign fill_writes_array = retire_is_fill;
-
+  // ---- data array port: fill, then store write, then forward read, then lookup ----
   always_comb begin
     data_addr  = addr_l1_index(s0_addr);
     data_wdata = '0;
+    data_wmask = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
       data_en[w] = 1'b0;
       data_we[w] = 1'b0;
     end
-    if (s2_wr_q) begin
-      data_addr = s2_set_q; data_wdata = s2_line_q;
+    if (fb_valid_q) begin
+      data_addr = fb_set_q; data_wdata = fb_line_q; data_wmask = '1;
+      data_en[fb_way_q] = 1'b1; data_we[fb_way_q] = 1'b1;
+    end else if (s2_wr_q) begin
+      data_addr  = s2_set_q;
+      data_wdata = {(LINE_W / WORD_W){s2_wdata_q}};
+      data_wmask[s2_word_q * BE_W +: BE_W] = s2_be_q;
       data_en[s2_way_q] = 1'b1; data_we[s2_way_q] = 1'b1;
-    end else if (fill_writes_array) begin
-      data_addr = fill_set; data_wdata = fill_line;
-      data_en[fill_way] = 1'b1; data_we[fill_way] = 1'b1;
     end else if (vn1_take && vn1_needs_array) begin
       // a forward reads the line it names, not the line the core pipeline
       // looked up; S0 does not issue this cycle
@@ -842,8 +881,8 @@ module l1_cache
     mshr_upd_idx       = '0;
     mshr_upd_set_state = 1'b0;
     mshr_upd_state     = L1_I;
-    mshr_upd_set_data  = 1'b0;
-    mshr_upd_data      = '0;
+    mshr_upd_set_word  = 1'b0;
+    mshr_upd_word      = '0;
     mshr_upd_ack_dec   = 1'b0;
     mshr_upd_ack_add   = 1'b0;
     mshr_upd_ack_val   = '0;
@@ -857,8 +896,8 @@ module l1_cache
       mshr_upd_set_state = vn2_complete;
       mshr_upd_state     = vn2_state_eff;
       mshr_upd_done      = vn2_complete;
-      mshr_upd_set_data  = vn2_act.fill_data;
-      mshr_upd_data      = vn2_msg_i.data;
+      mshr_upd_set_word  = vn2_act.fill_data;
+      mshr_upd_word      = vn2_word;
       mshr_upd_ack_dec   = vn2_act.ack_dec;
       mshr_upd_ack_add   = vn2_act.ack_add;
       mshr_upd_ack_val   = ACK_CNT_W'(vn2_msg_i.ack_count);
@@ -882,7 +921,9 @@ module l1_cache
       s1_wdata_q <= '0; s1_be_q <= '0; s1_tag_q <= '0;
       rpl_valid_q <= 1'b0; rpl_addr_q <= '0; rpl_op_q <= OP_LD;
       rpl_wdata_q <= '0; rpl_be_q <= '0; rpl_tag_q <= '0;
-      s2_wr_q <= 1'b0; s2_set_q <= '0; s2_way_q <= '0; s2_line_q <= '0;
+      s2_wr_q <= 1'b0; s2_set_q <= '0; s2_way_q <= '0;
+      s2_word_q <= '0; s2_wdata_q <= '0; s2_be_q <= '0;
+      fb_valid_q <= 1'b0; fb_set_q <= '0; fb_way_q <= '0; fb_line_q <= '0;
       vn1_fsm_q <= V1_IDLE; vn1_msg_q <= '0; vn1_line_q <= '0;
       vn1_way_q <= '0; vn1_send_req_q <= 1'b0; vn1_send_dir_q <= 1'b0;
       vn1_send_ack_q <= 1'b0;
@@ -898,8 +939,16 @@ module l1_cache
       end
     end else begin
       core_resp_valid_o <= 1'b0;
-      s2_wr_q           <= 1'b0;
+      s2_wr_q           <= s2_hold;
       if (rpl_valid_q && s0_issue) rpl_valid_q <= 1'b0;
+
+      // ---- Fill buffer: loaded by arriving data, drained the cycle after ----
+      fb_valid_q <= vn2_take && vn2_hit && vn2_act.fill_data;
+      if (vn2_take && vn2_hit && vn2_act.fill_data) begin
+        fb_set_q  <= vn2_set;
+        fb_way_q  <= mshr[vn2_idx].victim_way;
+        fb_line_q <= vn2_msg_i.data;
+      end
 
       // ---- VN1 forward FSM ----
       unique case (vn1_fsm_q)
@@ -960,14 +1009,22 @@ module l1_cache
       // ---- Retire ----
       if (retire_now) begin
         if (!mshr[retire_idx].is_evict) begin
-          // data and stable state are written together, so nothing sees state M
-          // with the old line's data
           state_q[fill_set][fill_way] <= mshr[retire_idx].state;
           tag_q[fill_set][fill_way]   <= line_l1_tag(mshr[retire_idx].addr);
           plru_q[fill_set]            <= ~fill_way[0];
           core_resp_valid_o           <= 1'b1;
           core_resp_tag_o             <= mshr[retire_idx].core_tag;
-          core_resp_rdata_o           <= fill_line[fill_word * WORD_W +: WORD_W];
+          core_resp_rdata_o           <= mshr[retire_idx].wdata;
+        end
+        if (retire_is_store) begin
+          // the stable state and the store's bytes land a cycle apart; S1
+          // forwards from S2 and a forward waits for S2 to drain
+          s2_wr_q    <= 1'b1;
+          s2_set_q   <= fill_set;
+          s2_way_q   <= fill_way;
+          s2_word_q  <= mshr[retire_idx].word_sel;
+          s2_wdata_q <= mshr[retire_idx].wdata;
+          s2_be_q    <= mshr[retire_idx].be;
         end
       end
 
@@ -979,10 +1036,12 @@ module l1_cache
         core_resp_rdata_o <= s1_rword;
         state_q[s1_set][s1_hit_idx] <= s1_next;
         if (s1_op_q == OP_ST) begin
-          s2_wr_q   <= 1'b1;
-          s2_set_q  <= s1_set;
-          s2_way_q  <= s1_hit_idx;
-          s2_line_q <= s1_merged;
+          s2_wr_q    <= 1'b1;
+          s2_set_q   <= s1_set;
+          s2_way_q   <= s1_hit_idx;
+          s2_word_q  <= s1_word;
+          s2_wdata_q <= s1_wdata_q;
+          s2_be_q    <= s1_be_q;
         end
       end
 

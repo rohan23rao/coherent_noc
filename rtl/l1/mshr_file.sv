@@ -43,8 +43,9 @@ module mshr_file
   input  logic [MSHR_IDX_W-1:0]         upd_idx_i,
   input  logic                          upd_set_state_i,
   input  l1_state_e                     upd_state_i,
-  input  logic                          upd_set_data_i,
-  input  logic [LINE_W-1:0]             upd_data_i,
+  // response word, written when the fill data arrives
+  input  logic                          upd_set_word_i,
+  input  logic [WORD_W-1:0]             upd_word_i,
   input  logic                          upd_ack_dec_i,
   input  logic                          upd_ack_add_i,
   input  logic                          upd_done_i,
@@ -117,7 +118,6 @@ module mshr_file
       for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
         if (free_sel[i]) begin
           mshr_q[i].valid      <= 1'b0;
-          mshr_q[i].data_valid <= 1'b0;
           mshr_q[i].state      <= L1_I;
           mshr_q[i].done       <= 1'b0;
         end
@@ -127,7 +127,6 @@ module mshr_file
           mshr_q[i].addr       <= alloc_addr_i;
           mshr_q[i].state      <= alloc_state_i;
           mshr_q[i].ack_cnt    <= '0;
-          mshr_q[i].data_valid <= 1'b0;
           mshr_q[i].op         <= alloc_op_i;
           mshr_q[i].wdata      <= alloc_wdata_i;
           mshr_q[i].be         <= alloc_be_i;
@@ -147,9 +146,8 @@ module mshr_file
           if (upd_done_i) begin
             mshr_q[i].done <= 1'b1;
           end
-          if (upd_set_data_i) begin
-            mshr_q[i].data       <= upd_data_i;
-            mshr_q[i].data_valid <= 1'b1;
+          if (upd_set_word_i) begin
+            mshr_q[i].wdata <= upd_word_i;
           end
           // signed: Inv-Acks can arrive before the Data that carries the ack
           // count, so this goes negative until Data adds the count back

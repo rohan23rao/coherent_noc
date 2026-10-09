@@ -65,6 +65,7 @@ module l2_bank
       .we_i    (data_we[w]),
       .addr_i  (data_addr),
       .wdata_i (wr_data_i),
+      .wmask_i ('1),
       .rdata_o (data_o[w])
     );
   end
