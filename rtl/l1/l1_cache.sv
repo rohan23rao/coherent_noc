@@ -83,7 +83,9 @@ module l1_cache
   output logic [MSHR_ENTRIES-1:0]     dbg_mshr_valid_o
 );
 
-  localparam int unsigned VN2_OUT_DEPTH = 8;
+  // the forward handler is the only writer and waits when this is full; two
+  // entries cover the two messages one forward can produce
+  localparam int unsigned VN2_OUT_DEPTH = 2;
   // every queued request belongs to a live MSHR, so this never needs more
   localparam int unsigned VN0_OUT_DEPTH = MSHR_ENTRIES;
 

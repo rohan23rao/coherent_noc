@@ -60,7 +60,10 @@ module dir_ctrl
   output dir_meta_t                   dbg_meta_o
 );
 
-  localparam int unsigned VN0_Q_DEPTH = 8;
+  // Requests are served one at a time and may wait in the network, so the
+  // request queue only decouples the interface. The response queue is the
+  // sink and stays deep enough never to fill.
+  localparam int unsigned VN0_Q_DEPTH = 2;
   localparam int unsigned VN2_Q_DEPTH = 8;
 
   // ---- Input queues ----
