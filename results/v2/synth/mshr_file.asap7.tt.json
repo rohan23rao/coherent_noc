@@ -1,0 +1,45 @@
+{
+  "top": "mshr_file",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 1940,
+  "flops": 340,
+  "area_um2": 236.98332,
+  "fanout_buffers": 7,
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 1.2197,
+  "critical_path": {
+    "start": "lookup_addr_i[16]",
+    "end": "lookup_idx_o[1]",
+    "levels": 6
+  },
+  "fmax_mhz": 819.9,
+  "worst_stage_ns": 0.0394,
+  "worst_stage_fanout": 2,
+  "yosys_seconds": 5.3,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "syn/out/mshr_file.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 1.2197,
+      "cells": 1940,
+      "area_um2": 236.98332
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 1.2197,
+      "cells": 1940,
+      "area_um2": 236.82294
+    }
+  ],
+  "corners": {
+    "tt": 1.2197,
+    "ss": 1.8337
+  }
+}
