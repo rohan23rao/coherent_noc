@@ -100,13 +100,14 @@ class ArcProbe:
         self.samples += 1
         for t in range(NUM_TILES):
             l1 = self.l1[t]
-            if u(l1.vn1_valid_i):
-                if (u(l1.vn1_msg_i) >> (len(l1.vn1_msg_i) - 5)) in _RECALL_TYPES:
+            # the forward handler works on the registered copy of the message
+            if u(l1.vn1_buf_valid_q):
+                if (u(l1.vn1_buf_q) >> (len(l1.vn1_buf_q) - 5)) in _RECALL_TYPES:
                     self.recalls += 1
                 arc = (t, u(l1.vn1_state), u(l1.vn1_event))
                 if self._last_vn1[t] != arc:
                     self.l1_arcs[arc] += 1
-                    taken = " (stalled)" if not u(l1.vn1_ready_o) else ""
+                    taken = " (stalled)" if not u(l1.vn1_take) else ""
                     self._note(cycle, f"tile {t} L1 {l1_arc_name(arc)}{taken}")
                 self._last_vn1[t] = arc
             else:

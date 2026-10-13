@@ -17,7 +17,8 @@
 //
 // A core request that needs an eviction does not wait for the Put-Ack. It
 // allocates the eviction MSHR, the victim is invalidated locally, and the
-// request replays into the freed way.
+// request, still at the head of the pipeline, takes the freed way on its next
+// try.
 //
 // ack_cnt is signed and lives in the MSHR. IM_AD + Inv-Ack takes it below zero
 // when acks overtake the data; Data[ack=N] adds N back. The transaction is
@@ -334,10 +335,17 @@ module l1_cache
   logic                    vn1_in_mshr;
   logic [MSHR_IDX_W-1:0]   vn1_idx;
   typedef enum logic [1:0] {
-    V1_IDLE = 2'd0,
-    V1_READ = 2'd1,
-    V1_SEND = 2'd2
+    V1_IDLE  = 2'd0,
+    V1_READ  = 2'd1,
+    V1_SEND  = 2'd2,
+    V1_RDREQ = 2'd3
   } vn1_fsm_e;
+
+  // The message is registered on the way in. vn1_ready_o is then a flop, and
+  // the lookup and the decision to take the forward start from flops instead
+  // of from the network interface.
+  logic                  vn1_buf_valid_q;
+  coh_msg_t              vn1_buf_q;
 
   vn1_fsm_e              vn1_fsm_q;
   coh_msg_t              vn1_msg_q;
@@ -349,8 +357,8 @@ module l1_cache
   l1_state_e               vn1_next;
   l1_action_t              vn1_act;
 
-  assign vn1_set = line_l1_index(vn1_msg_i.addr);
-  assign vn1_tag = line_l1_tag(vn1_msg_i.addr);
+  assign vn1_set = line_l1_index(vn1_buf_q.addr);
+  assign vn1_tag = line_l1_tag(vn1_buf_q.addr);
 
   always_comb begin
     vn1_hit_way = '0;
@@ -367,7 +375,7 @@ module l1_cache
     vn1_match = '0;
     for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
       vn1_match[i] = mshr[i].valid && mshr[i].is_evict &&
-                     (mshr[i].addr == vn1_msg_i.addr);
+                     (mshr[i].addr == vn1_buf_q.addr);
     end
     vn1_idx = '0;
     for (int unsigned i = MSHR_ENTRIES; i > 0; i--) begin
@@ -386,7 +394,7 @@ module l1_cache
 
   always_comb begin
     vn1_event = EV_INV;
-    unique case (vn1_msg_i.msg_type)
+    unique case (vn1_buf_q.msg_type)
       MSG_FWD_GETS: vn1_event = EV_FWD_GETS;
       MSG_FWD_GETM: vn1_event = EV_FWD_GETM;
       MSG_RECALL:     vn1_event = EV_FWD_GETM; // reuses the Fwd-GetM arc
@@ -396,8 +404,8 @@ module l1_cache
       default: begin
         vn1_event = EV_INV;
 `ifndef SYNTHESIS
-        if (vn1_valid_i) begin
-          $error("l1_cache: tile %0d got VN1 message type %0d", tile_id_i, vn1_msg_i.msg_type);
+        if (vn1_buf_valid_q) begin
+          $error("l1_cache: tile %0d got VN1 message type %0d", tile_id_i, vn1_buf_q.msg_type);
         end
 `endif
       end
@@ -432,19 +440,34 @@ module l1_cache
   );
 
   // ---- Core pipeline ----
-  logic                   s1_valid_q;
+  // Two request registers. The head (s1_*) is the request S1 works on and it
+  // stays there until it is answered or gets an MSHR; a request that cannot
+  // proceed is simply tried again. The one behind it (nx_*) is what makes
+  // core_req_ready_o a function of flops: the core is told "not ready" when
+  // nx is occupied, not when S1 finds out late in the cycle that it has to
+  // retry. With every MSHR in use the head may be a miss that has to wait, so
+  // nothing is taken behind it: nx is there to cover the late answer, not to
+  // hold requests the cache cannot act on.
+  //
+  // S0 reads the array for whichever request will be at the head next cycle
+  // if S1 succeeds now: the head itself when its data is not at the array
+  // outputs, otherwise the request behind it. That read is a guess. If S1
+  // does not finish, the array outputs belong to the wrong request, s1_valid_q
+  // drops and the head is read again. A wasted read has no side effect.
+  logic                   head_valid_q;
+  logic                   s1_valid_q;     // array outputs are the head's
   logic [ADDR_W-1:0]      s1_addr_q;
   core_op_e               s1_op_q;
   logic [WORD_W-1:0]      s1_wdata_q;
   logic [BE_W-1:0]        s1_be_q;
   logic [CORE_TAG_W-1:0]  s1_tag_q;
 
-  logic                   rpl_valid_q;
-  logic [ADDR_W-1:0]      rpl_addr_q;
-  core_op_e               rpl_op_q;
-  logic [WORD_W-1:0]      rpl_wdata_q;
-  logic [BE_W-1:0]        rpl_be_q;
-  logic [CORE_TAG_W-1:0]  rpl_tag_q;
+  logic                   nx_valid_q;
+  logic [ADDR_W-1:0]      nx_addr_q;
+  core_op_e               nx_op_q;
+  logic [WORD_W-1:0]      nx_wdata_q;
+  logic [BE_W-1:0]        nx_be_q;
+  logic [CORE_TAG_W-1:0]  nx_tag_q;
 
   // S2: a store's bytes on their way into the data array
   logic                   s2_wr_q;
@@ -485,30 +508,27 @@ module l1_cache
 
   logic                   array_free;
   logic                   s0_issue;
-  // declared here because array_free and core_req_ready_o below use them (slang
-  // requires declare-before-use)
+  // declared here because array_free below uses them (slang requires
+  // declare-before-use)
   logic                   vn1_take;
   logic                   vn1_needs_array;
-  logic                   s1_replay;
   logic                   s1_resp;
   logic                   s1_alloc;
   logic                   s1_evict;
+  logic                   s1_done;
+  logic                   core_fire;
+  logic                   s0_for_head;
 
+  assign core_req_ready_o = !nx_valid_q && !(head_valid_q && !mshr_alloc_ready);
+  assign core_fire        = core_req_valid_i && core_req_ready_o;
+
+  // every select here comes from a flop, so the array address does not wait
+  // for S1
   logic [ADDR_W-1:0]      s0_addr;
-  core_op_e               s0_op;
-  logic [WORD_W-1:0]      s0_wdata;
-  logic [BE_W-1:0]        s0_be;
-  logic [CORE_TAG_W-1:0]  s0_tag;
-
-  always_comb begin
-    if (rpl_valid_q) begin
-      s0_addr = rpl_addr_q; s0_op = rpl_op_q; s0_wdata = rpl_wdata_q;
-      s0_be = rpl_be_q; s0_tag = rpl_tag_q;
-    end else begin
-      s0_addr = core_addr_i; s0_op = core_op_i; s0_wdata = core_wdata_i;
-      s0_be = core_be_i; s0_tag = core_tag_i;
-    end
-  end
+  assign s0_for_head = head_valid_q && !s1_valid_q;
+  assign s0_addr     = s0_for_head ? s1_addr_q
+                     : nx_valid_q  ? nx_addr_q
+                     :               core_addr_i;
 
   logic [L1_IDX_W-1:0]    s1_set;
   logic [L1_TAG_W-1:0]    s1_tag;
@@ -661,7 +681,7 @@ module l1_cache
   // No livelock: a forward is only blocked by a response, a retirement or an
   // array write, none of which a replaying request can sustain.
   logic s1_vn1_conflict;
-  assign s1_vn1_conflict = vn1_valid_i && vn1_in_array && (vn1_set == s1_set) &&
+  assign s1_vn1_conflict = vn1_buf_valid_q && vn1_in_array && (vn1_set == s1_set) &&
                            (s1_hit ? (vn1_way == s1_hit_idx)
                                    : (vn1_way == s1_victim));
 
@@ -685,7 +705,7 @@ module l1_cache
       (vn1_fsm_q != V1_IDLE) && (line_l1_index(vn1_msg_q.addr) == s1_set) &&
       (vn1_way_q == s1_victim);
 
-  assign array_free = !s2_wr_q && !fb_valid_q && !(vn1_take && vn1_needs_array);
+  assign array_free = !s2_wr_q && !fb_valid_q && (vn1_fsm_q != V1_RDREQ);
 
   // A core request is accepted only when nothing of higher priority needs the
   // pipeline. It needs a coherence transaction whenever the table says to send
@@ -701,16 +721,18 @@ module l1_cache
                      !s1_coh_conflict &&
                      (!victim_has_line || wb_avail) &&
                      !victim_busy && mshr_alloc_ready && vn0_q_wr_ready;
+  // a way the forward handler has still to read is not claimed for a new line
   assign s1_alloc  = s1_valid_q && s1_needs_txn && !s1_evict && !s2_hold &&
-                     (s1_is_upgrade || (s1_victim_ok && !needs_evict)) &&
+                     (s1_is_upgrade ||
+                      (s1_victim_ok && !needs_evict && !victim_is_vn1_line)) &&
                      !s1_coh_conflict &&
                      !mshr_addr_busy && mshr_alloc_ready && vn0_q_wr_ready;
-  // A request that triggered an eviction still replays: the Put only frees the
-  // way. Replay unless the request was answered or got its own transaction.
-  assign s1_replay = s1_valid_q && !s1_resp && !s1_alloc;
+  // The head leaves when it was answered or got its own transaction. A request
+  // that only triggered an eviction stays: the Put frees the way and the retry
+  // takes it.
+  assign s1_done  = s1_resp || s1_alloc;
 
-  assign core_req_ready_o = array_free && !rpl_valid_q && !s1_replay;
-  assign s0_issue = array_free && (rpl_valid_q || (core_req_valid_i && core_req_ready_o));
+  assign s0_issue = array_free && (s0_for_head || nx_valid_q || core_fire);
 
   // ---- MSHR allocation ----
   always_comb begin
@@ -772,14 +794,16 @@ module l1_cache
   assign vn1_needs_line  = vn1_act.send_data_req || vn1_act.send_data_dir;
   assign vn1_needs_array = vn1_needs_line && !vn1_in_mshr;
 
-  // a forward is accepted only when everything it needs is available
-  assign vn1_take = (vn1_fsm_q == V1_IDLE) && vn1_valid_i &&
+  // The forward is taken, and the line's state changed, in one cycle. The
+  // array read for its data follows when the port is free. The data cannot
+  // change in between: the line is no longer writable, and the way is kept
+  // from reuse until the handler is done (victim_is_vn1_line).
+  assign vn1_take = (vn1_fsm_q == V1_IDLE) && vn1_buf_valid_q &&
                     !vn1_act.stall && !vn1_act.illegal &&
                     !(vn2_take && vn2_hit) &&
-                    !retire_now &&
-                    (!vn1_needs_array || (!s2_wr_q && !fb_valid_q));
+                    !retire_now;
 
-  assign vn1_ready_o = vn1_take;
+  assign vn1_ready_o = !vn1_buf_valid_q;
 
   // outgoing VN2 message, from the latched forward
   coh_msg_t vn2_msg_new;
@@ -866,10 +890,10 @@ module l1_cache
       data_wdata = {(LINE_W / WORD_W){s2_wdata_q}};
       data_wmask[s2_word_q * BE_W +: BE_W] = s2_be_q;
       data_en[s2_way_q] = 1'b1; data_we[s2_way_q] = 1'b1;
-    end else if (vn1_take && vn1_needs_array) begin
+    end else if (vn1_fsm_q == V1_RDREQ) begin
       // a forward reads the line it names, not the line the core pipeline
       // looked up; S0 does not issue this cycle
-      data_addr = vn1_set;
+      data_addr = line_l1_index(vn1_msg_q.addr);
       for (int unsigned w = 0; w < L1_WAYS; w++) data_en[w] = 1'b1;
     end else if (s0_issue) begin
       data_addr = addr_l1_index(s0_addr);
@@ -919,10 +943,12 @@ module l1_cache
   // ---- Sequential ----
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      head_valid_q <= 1'b0;
       s1_valid_q <= 1'b0; s1_addr_q <= '0; s1_op_q <= OP_LD;
       s1_wdata_q <= '0; s1_be_q <= '0; s1_tag_q <= '0;
-      rpl_valid_q <= 1'b0; rpl_addr_q <= '0; rpl_op_q <= OP_LD;
-      rpl_wdata_q <= '0; rpl_be_q <= '0; rpl_tag_q <= '0;
+      nx_valid_q <= 1'b0; nx_addr_q <= '0; nx_op_q <= OP_LD;
+      nx_wdata_q <= '0; nx_be_q <= '0; nx_tag_q <= '0;
+      vn1_buf_valid_q <= 1'b0; vn1_buf_q <= '0;
       s2_wr_q <= 1'b0; s2_set_q <= '0; s2_way_q <= '0;
       s2_word_q <= '0; s2_wdata_q <= '0; s2_be_q <= '0;
       fb_valid_q <= 1'b0; fb_set_q <= '0; fb_way_q <= '0; fb_line_q <= '0;
@@ -942,7 +968,14 @@ module l1_cache
     end else begin
       core_resp_valid_o <= 1'b0;
       s2_wr_q           <= s2_hold;
-      if (rpl_valid_q && s0_issue) rpl_valid_q <= 1'b0;
+
+      // ---- VN1 input register ----
+      if (vn1_valid_i && vn1_ready_o) begin
+        vn1_buf_valid_q <= 1'b1;
+        vn1_buf_q       <= vn1_msg_i;
+      end else if (vn1_take) begin
+        vn1_buf_valid_q <= 1'b0;
+      end
 
       // ---- Fill buffer: loaded by arriving data, drained the cycle after ----
       fb_valid_q <= vn2_take && vn2_hit && vn2_act.fill_data;
@@ -956,7 +989,7 @@ module l1_cache
       unique case (vn1_fsm_q)
         V1_IDLE: begin
           if (vn1_take) begin
-            vn1_msg_q      <= vn1_msg_i;
+            vn1_msg_q      <= vn1_buf_q;
             vn1_way_q      <= vn1_way;
             vn1_send_req_q <= vn1_act.send_data_req;
             vn1_send_dir_q <= vn1_act.send_data_dir;
@@ -970,12 +1003,17 @@ module l1_cache
               vn1_line_q <= wb_line_q[mshr[vn1_idx].wb_idx];
               vn1_fsm_q  <= V1_SEND;
             end else if (vn1_needs_array) begin
-              vn1_fsm_q <= V1_READ;
+              vn1_fsm_q <= V1_RDREQ;
             end else if (vn1_act.send_inv_ack) begin
               vn1_fsm_q <= V1_SEND;
             end
             // Put-Ack and anything else with no send finishes here
           end
+        end
+
+        V1_RDREQ: begin
+          // the read goes out in the first cycle with no array write
+          if (!fb_valid_q && !s2_wr_q) vn1_fsm_q <= V1_READ;
         end
 
         V1_READ: begin
@@ -1080,22 +1118,32 @@ module l1_cache
         end
       end
 
-      if (s1_replay) begin
-        rpl_valid_q <= 1'b1;
-        rpl_addr_q  <= s1_addr_q; rpl_op_q <= s1_op_q;
-        rpl_wdata_q <= s1_wdata_q; rpl_be_q <= s1_be_q; rpl_tag_q <= s1_tag_q;
+      // ---- request registers ----
+      if (s1_done || !head_valid_q) begin
+        // the head is free: the request behind it moves up, or a new one
+        // lands there directly
+        if (nx_valid_q) begin
+          head_valid_q <= 1'b1;
+          s1_addr_q <= nx_addr_q; s1_op_q <= nx_op_q; s1_wdata_q <= nx_wdata_q;
+          s1_be_q <= nx_be_q; s1_tag_q <= nx_tag_q;
+          nx_valid_q <= 1'b0;
+        end else begin
+          head_valid_q <= core_fire;
+          if (core_fire) begin
+            s1_addr_q <= core_addr_i; s1_op_q <= core_op_i; s1_wdata_q <= core_wdata_i;
+            s1_be_q <= core_be_i; s1_tag_q <= core_tag_i;
+          end
+        end
+      end else if (core_fire) begin
+        nx_valid_q <= 1'b1;
+        nx_addr_q <= core_addr_i; nx_op_q <= core_op_i; nx_wdata_q <= core_wdata_i;
+        nx_be_q <= core_be_i; nx_tag_q <= core_tag_i;
       end
 
-      // ---- S0 -> S1 ----
-      if (array_free) begin
-        s1_valid_q <= s0_issue;
-        if (s0_issue) begin
-          s1_addr_q <= s0_addr; s1_op_q <= s0_op; s1_wdata_q <= s0_wdata;
-          s1_be_q <= s0_be; s1_tag_q <= s0_tag;
-        end
-      end else begin
-        s1_valid_q <= 1'b0;
-      end
+      // The array outputs are the head's next cycle if a read went out now and
+      // it was for the request that ends up at the head: the head itself, or
+      // the one behind a head that finished.
+      s1_valid_q <= s0_issue && (!s1_valid_q || s1_done);
     end
   end
 
@@ -1112,6 +1160,14 @@ module l1_cache
   end
 
 `ifndef SYNTHESIS
+  a_s1_needs_head : assert property (@(posedge clk) disable iff (!rst_n)
+    s1_valid_q |-> head_valid_q)
+    else $error("l1_cache: tile %0d S1 valid with no request at the head", tile_id_i);
+
+  a_nx_behind_head : assert property (@(posedge clk) disable iff (!rst_n)
+    nx_valid_q |-> head_valid_q)
+    else $error("l1_cache: tile %0d request queued behind an empty head", tile_id_i);
+
   a_one_hit_way : assert property (@(posedge clk) disable iff (!rst_n)
     s1_valid_q |-> $onehot0(s1_hit_way))
     else $error("l1_cache: tile %0d has one line in two ways at set %0d", tile_id_i, s1_set);
@@ -1121,7 +1177,7 @@ module l1_cache
     else $error("l1_cache: tile %0d illegal VN2 event %0d in state %0d", tile_id_i, vn2_event, mshr[vn2_idx].state);
 
   a_vn1_event_legal : assert property (@(posedge clk) disable iff (!rst_n)
-    vn1_valid_i |-> !vn1_act.illegal)
+    vn1_buf_valid_q |-> !vn1_act.illegal)
     else $error("l1_cache: tile %0d illegal VN1 event %0d in state %0d (a forward into II_A is R8, a directory bug)", tile_id_i, vn1_event, vn1_state);
 
   a_vn2_always_lands : assert property (@(posedge clk) disable iff (!rst_n)

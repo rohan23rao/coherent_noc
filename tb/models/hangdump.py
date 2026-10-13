@@ -97,12 +97,12 @@ def dump(dut, cycle: int, who: list) -> str:
             f" tbe[{_tbe_lines(d)}]")
     for t in range(NUM_TILES):
         l1 = l1_of(dut, t)
-        w = len(l1.vn1_msg_i)
+        w = len(l1.vn1_buf_q)
         lines.append(
             f"  tile {t} mshr[{_mshr_lines(l1)}]"
             f" vn0[v{u(l1.vn0_valid_o)} r{u(l1.vn0_ready_i)}]"
-            f" vn1[v{u(l1.vn1_valid_i)} r{u(l1.vn1_ready_o)}"
-            f" line={(u(l1.vn1_msg_i) >> (w - 32)) & ((1 << LINE_ADDR_W) - 1):#x}"
+            f" vn1[v{u(l1.vn1_buf_valid_q)} t{u(l1.vn1_take)}"
+            f" line={(u(l1.vn1_buf_q) >> (w - 32)) & ((1 << LINE_ADDR_W) - 1):#x}"
             f" st={STATE_NAMES[u(l1.vn1_state)]} ev={u(l1.vn1_event)}"
             f" fsm={u(l1.vn1_fsm_q)}]"
             f" vn2[v{u(l1.vn2_valid_i)}]")
@@ -183,8 +183,8 @@ class Tracer:
             l1 = self.l1[t]
             if u(l1.vn0_valid_o) and u(l1.vn0_ready_i):
                 self._push(f"{cyc} t{t} sent {self._fmt(u(l1.vn0_msg_o))}")
-            if u(l1.vn1_valid_i) and u(l1.vn1_ready_o):
-                self._push(f"{cyc} t{t} took {self._fmt(u(l1.vn1_msg_i))} "
+            if u(l1.vn1_take):
+                self._push(f"{cyc} t{t} took {self._fmt(u(l1.vn1_buf_q))} "
                            f"in {STATE_NAMES[u(l1.vn1_state)]}")
             if u(l1.vn2_valid_i):
                 self._push(f"{cyc} t{t} got  {self._fmt(u(l1.vn2_msg_i))}")
