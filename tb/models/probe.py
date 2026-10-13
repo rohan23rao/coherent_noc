@@ -112,7 +112,8 @@ class ArcProbe:
                 self._last_vn1[t] = arc
             else:
                 self._last_vn1[t] = None
-            if u(l1.vn2_valid_i):
+            # responses are handled from the input register, one cycle in
+            if u(l1.vn2_valid_q):
                 st = u(l1.state_q[u(l1.vn2_set)][u(l1.vn2_way)])
                 arc = (t, st, u(l1.vn2_event))
                 self.l1_arcs[arc] += 1
