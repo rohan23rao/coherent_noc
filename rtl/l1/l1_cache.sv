@@ -676,9 +676,7 @@ module l1_cache
   //     reads the pre-update state and sends the wrong Put.
   //
   // Uses valid, not take: a forward can wait at the input for several cycles
-  // and S1 touching the line in that window is the same bug. take would also
-  // close a combinational loop, since vn1_take depends on retirement, which
-  // depends on S1.
+  // and S1 touching the line in that window is the same bug.
   //
   // The request replays. A store must not complete on a line that is being
   // given away; on the retry it finds the line in S and issues a GetM.
@@ -720,7 +718,10 @@ module l1_cache
   assign s1_needs_txn  = s1_act.send_gets || s1_act.send_getm;
   assign s1_is_upgrade = s1_hit && s1_needs_txn;
 
-  assign s1_resp   = s1_valid_q && s1_act.hit && !s1_coh_conflict && !s2_hold;
+  // a finished miss answers first: retirement is known from flops, S1's hit
+  // is the last thing in the cycle, and a run of hits cannot hold a miss off
+  assign s1_resp   = s1_valid_q && s1_act.hit && !s1_coh_conflict && !s2_hold &&
+                     !retire_valid;
   assign s1_evict  = s1_valid_q && s1_needs_txn && !s1_is_upgrade && !s2_hold &&
                      s1_victim_ok && needs_evict && !victim_is_vn1_line &&
                      !s1_coh_conflict &&
@@ -863,8 +864,9 @@ module l1_cache
 
   // The line itself went to the array when it arrived. Retirement installs
   // the stable state, answers the core and, for a store, sends the store's
-  // bytes through S2. It shares the response port and S2 with S1.
-  assign retire_now = retire_valid && !s1_resp && !s2_hold;
+  // bytes through S2. It shares the response port and S2 with S1 and goes
+  // ahead of it.
+  assign retire_now = retire_valid && !s2_hold;
 
   // word handed back to the core, with a store's bytes merged in. Kept in the
   // MSHR's wdata field, which a store only needs for these same bytes.
