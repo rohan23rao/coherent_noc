@@ -120,14 +120,12 @@ package coh_pkg;
 
   // ---- per-input-VC state in a router input unit ----
   //   IDLE   = empty
-  //   ROUTED = head buffered and routed, waiting for an output VC
-  //   ALLOC  = output VC granted, head not yet sent
+  //   ROUTED = head buffered and routed, waiting for the switch
   //   ACTIVE = head sent, body/tail flowing
   typedef enum logic [1:0] {
     VC_IDLE    = 2'd0,
     VC_ROUTED  = 2'd1,
-    VC_ALLOC   = 2'd2,
-    VC_ACTIVE  = 2'd3
+    VC_ACTIVE  = 2'd2
   } vc_state_e;
 
   // ---- L1 coherence states: 4 stable + 9 transient ----

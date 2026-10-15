@@ -1,11 +1,15 @@
-// Five-port input-buffered VC router. Three stages, all outputs registered:
-//   BW+RC  buffer write and route compute        (input_unit)
-//   VA+SA  VC allocation and switch allocation   (vc_allocator, switch_allocator)
-//   ST     crossbar traversal, registered out    (crossbar + output regs)
+// Five-port input-buffered VC router. Two stages, all outputs registered:
+//   BW+RC  buffer write and route compute            (input_unit)
+//   SA+ST  switch allocation and crossbar traversal  (switch_allocator,
+//          crossbar + output regs)
 // Flow control is credit-based; no ready/valid on the flit path.
 //
-// An output VC is busy from allocation until the downstream returns the credit
-// for the tail flit, not until the tail is sent. That keeps a head from
+// A packet keeps its VC index on every hop, so the output VC of a packet is
+// fixed by its route and needs no allocation stage: the head claims it when
+// it wins the switch.
+//
+// An output VC is busy from that grant until the downstream returns the
+// credit for the tail flit, not until the tail is sent. That keeps a head from
 // reaching a downstream VC that still holds the previous packet, at the cost
 // of one credit round trip of occupancy per packet.
 
@@ -34,14 +38,9 @@ module router
 );
 
   // ---- input units ----
-  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              va_req;
-  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0][PORT_W-1:0]  vc_out_port;
-  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              va_grant;
-  logic  [NUM_PORTS-1:0][VC_SEL_W-1:0]                  va_grant_vc;
-
-  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_req_raw;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_req;
-  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0][VC_SEL_W-1:0] vc_out_vc;
+  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_head;
+  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0][PORT_W-1:0]  vc_out_port;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_grant;
   flit_t [NUM_PORTS-1:0]                                sa_flit;
 
@@ -57,12 +56,9 @@ module router
       .credit_valid_o (credit_valid_o[p]),
       .credit_vc_o    (credit_vc_o[p]),
       .credit_tail_o  (credit_tail_o[p]),
-      .va_req_o       (va_req[p]),
+      .sa_req_o       (sa_req[p]),
+      .sa_head_o      (sa_head[p]),
       .vc_out_port_o  (vc_out_port[p]),
-      .va_grant_i     (va_grant[p]),
-      .va_grant_vc_i  (va_grant_vc[p]),
-      .sa_req_o       (sa_req_raw[p]),
-      .vc_out_vc_o    (vc_out_vc[p]),
       .sa_grant_i     (sa_grant[p]),
       .sa_flit_o      (sa_flit[p])
     );
@@ -70,7 +66,7 @@ module router
 
   // ---- output VC occupancy and downstream credit ----
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] out_vc_busy_q;
-  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] va_alloc;
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] out_vc_claim;
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] has_credit;
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] credit_send;
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] credit_ret;
@@ -98,10 +94,9 @@ module router
     end else begin
       for (int unsigned o = 0; o < NUM_PORTS; o++) begin
         for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-          if (va_alloc[o][v]) begin
+          if (out_vc_claim[o][v]) begin
             out_vc_busy_q[o][v] <= 1'b1;
-          end else if (credit_valid_i[o] && (credit_vc_i[o] == VC_SEL_W'(v))
-                       && credit_tail_i[o]) begin
+          end else if (credit_ret[o][v] && credit_tail_i[o]) begin
             out_vc_busy_q[o][v] <= 1'b0;
           end
         end
@@ -109,50 +104,33 @@ module router
     end
   end
 
-  // ---- allocators; switch requests are credit-masked before arbitration ----
-  always_comb begin
-    for (int unsigned p = 0; p < NUM_PORTS; p++) begin
-      for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-        sa_req[p][v] = sa_req_raw[p][v]
-                       && has_credit[vc_out_port[p][v]][vc_out_vc[p][v]];
-      end
-    end
-  end
-
-  vc_allocator u_vc_alloc (
-    .clk            (clk),
-    .rst_n          (rst_n),
-    .req_i          (va_req),
-    .out_port_i     (vc_out_port),
-    .out_vc_busy_i  (out_vc_busy_q),
-    .grant_o        (va_grant),
-    .grant_vc_o     (va_grant_vc),
-    .alloc_o        (va_alloc)
-  );
-
+  // ---- switch allocation (SA) ----
   logic [NUM_PORTS-1:0]             xbar_valid;
   logic [NUM_PORTS-1:0][PORT_W-1:0] xbar_sel;
 
   switch_allocator u_sw_alloc (
-    .clk          (clk),
-    .rst_n        (rst_n),
-    .req_i        (sa_req),
-    .out_port_i   (vc_out_port),
-    .grant_o      (sa_grant),
-    .xbar_valid_o (xbar_valid),
-    .xbar_sel_o   (xbar_sel)
+    .clk           (clk),
+    .rst_n         (rst_n),
+    .req_i         (sa_req),
+    .head_i        (sa_head),
+    .out_port_i    (vc_out_port),
+    .out_vc_busy_i (out_vc_busy_q),
+    .has_credit_i  (has_credit),
+    .grant_o       (sa_grant),
+    .xbar_valid_o  (xbar_valid),
+    .xbar_sel_o    (xbar_sel)
   );
 
-  // ---- output VC of each departing flit, for credit accounting ----
+  // ---- departures per output VC ----
+  // A flit from input VC v leaves on output VC v: it spends that VC's credit,
+  // and a head marks it busy.
   always_comb begin
-    credit_send = '0;
+    credit_send  = '0;
+    out_vc_claim = '0;
     for (int unsigned o = 0; o < NUM_PORTS; o++) begin
       if (xbar_valid[o]) begin
-        for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-          if (sa_grant[xbar_sel[o]][v]) begin
-            credit_send[o][vc_out_vc[xbar_sel[o]][v]] = 1'b1;
-          end
-        end
+        credit_send[o]  = sa_grant[xbar_sel[o]];
+        out_vc_claim[o] = sa_grant[xbar_sel[o]] & sa_head[xbar_sel[o]];
       end
     end
   end
@@ -180,6 +158,23 @@ module router
   end
 
 `ifndef SYNTHESIS
+  // input port whose packet holds each output VC; only the checks below read it
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][PORT_W-1:0] out_vc_owner_q;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      out_vc_owner_q <= '0;
+    end else begin
+      for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+        for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+          if (out_vc_claim[o][v]) begin
+            out_vc_owner_q[o][v] <= xbar_sel[o];
+          end
+        end
+      end
+    end
+  end
+
   for (genvar o = 0; o < int'(NUM_PORTS); o++) begin : gen_router_asserts
     a_one_credit_send_per_port : assert property (@(posedge clk) disable iff (!rst_n)
       $onehot0(credit_send[o]))
@@ -190,9 +185,26 @@ module router
         |-> out_vc_busy_q[o][credit_vc_i[o]])
       else $error("router: output port %0d got a tail credit for VC %0d which was not busy", o, credit_vc_i[o]);
 
-    a_send_only_when_busy : assert property (@(posedge clk) disable iff (!rst_n)
-      (|credit_send[o]) |-> (|(credit_send[o] & out_vc_busy_q[o])))
-      else $error("router: output port %0d launched a flit on an unallocated VC", o);
+    // the flit carries the index of the VC whose credit it spent, so it lands
+    // in the downstream buffer that was counted
+    a_flit_on_charged_vc : assert property (@(posedge clk) disable iff (!rst_n)
+      xbar_out_valid[o]
+        |-> credit_send[o][vc_index(xbar_out_flit[o].vnet, xbar_out_flit[o].vc_id)])
+      else $error("router: output port %0d launched a flit labelled VC %0d without spending that VC's credit", o, vc_index(xbar_out_flit[o].vnet, xbar_out_flit[o].vc_id));
+
+    for (genvar v = 0; v < int'(VCS_PER_PORT); v++) begin : gen_out_vc_asserts
+      a_head_only_to_free_vc : assert property (@(posedge clk) disable iff (!rst_n)
+        out_vc_claim[o][v] |-> !out_vc_busy_q[o][v])
+        else $error("router: a head won output port %0d VC %0d while it was still busy", o, v);
+
+      a_body_only_on_held_vc : assert property (@(posedge clk) disable iff (!rst_n)
+        (credit_send[o][v] && !out_vc_claim[o][v]) |-> out_vc_busy_q[o][v])
+        else $error("router: output port %0d launched a body flit on VC %0d, which no packet holds", o, v);
+
+      a_body_from_owner : assert property (@(posedge clk) disable iff (!rst_n)
+        (credit_send[o][v] && !out_vc_claim[o][v]) |-> (xbar_sel[o] == out_vc_owner_q[o][v]))
+        else $error("router: output port %0d VC %0d is held by input %0d but input %0d sent a body flit on it", o, v, out_vc_owner_q[o][v], xbar_sel[o]);
+    end
   end
 `endif
 

@@ -1,9 +1,12 @@
 // One router input port: VCS_PER_PORT virtual channels, each a VC_DEPTH-flit
-// buffer, plus the per-VC state used by VC and switch allocation.
+// buffer, plus the per-VC state used by switch allocation.
 //
-// va_req_o, sa_req_o, vc_out_port_o, vc_out_vc_o and sa_flit_o are
-// combinational: the allocators are in the same stage and the router registers
-// the result at the crossbar output. The credit return is registered.
+// sa_req_o, sa_head_o, vc_out_port_o and sa_flit_o are combinational: the
+// allocator is in the same stage and the router registers the result at the
+// crossbar output. The credit return is registered.
+//
+// A flit leaves on the VC it arrived on, so its vnet and vc_id are never
+// rewritten here.
 //
 // An input VC goes back to IDLE when its tail is read out, and credit_tail_o
 // tells the upstream to free the output VC at that point. If the upstream
@@ -28,15 +31,10 @@ module input_unit
   output logic [VC_SEL_W-1:0]                     credit_vc_o,
   output logic                                    credit_tail_o,
 
-  // VC allocation; at most one VC per input port wins per cycle
-  output logic [VCS_PER_PORT-1:0]                 va_req_o,
-  output logic [VCS_PER_PORT-1:0][PORT_W-1:0]     vc_out_port_o,
-  input  logic [VCS_PER_PORT-1:0]                 va_grant_i,
-  input  logic [VC_SEL_W-1:0]                     va_grant_vc_i,
-
-  // switch allocation
+  // switch allocation; at most one VC per input port wins per cycle
   output logic [VCS_PER_PORT-1:0]                 sa_req_o,
-  output logic [VCS_PER_PORT-1:0][VC_SEL_W-1:0]   vc_out_vc_o,
+  output logic [VCS_PER_PORT-1:0]                 sa_head_o,
+  output logic [VCS_PER_PORT-1:0][PORT_W-1:0]     vc_out_port_o,
   input  logic [VCS_PER_PORT-1:0]                 sa_grant_i,
   output flit_t                                   sa_flit_o
 );
@@ -90,7 +88,6 @@ module input_unit
   // ---- per-VC state ----
   vc_state_e                  vc_state_q   [VCS_PER_PORT];
   logic [PORT_W-1:0]          vc_out_port_q[VCS_PER_PORT];
-  logic [VC_SEL_W-1:0]        vc_out_vc_q  [VCS_PER_PORT];
 
   logic [VCS_PER_PORT-1:0]    head_write;
   logic [VCS_PER_PORT-1:0]    pop;
@@ -99,13 +96,14 @@ module input_unit
     for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
       head_write[v] = buf_wr_valid[v] && flit_i.head;
       pop[v]        = sa_grant_i[v];
-      va_req_o[v]   = (vc_state_q[v] == VC_ROUTED);
-      // request the switch once the VC owns an output VC and has a flit;
-      // downstream credit is applied by the router
-      sa_req_o[v]   = ((vc_state_q[v] == VC_ALLOC) || (vc_state_q[v] == VC_ACTIVE))
-                      && buf_rd_valid[v];
+      // Any buffered flit requests the switch: the head sets the route in the
+      // cycle it is written, so a non-empty buffer is always routed. Output
+      // VC occupancy and credit are applied by the allocator.
+      sa_req_o[v]   = buf_rd_valid[v];
+      // head not sent yet; taken from the state so the allocator does not
+      // wait for the buffer read mux
+      sa_head_o[v]  = (vc_state_q[v] == VC_ROUTED);
       vc_out_port_o[v] = vc_out_port_q[v];
-      vc_out_vc_o[v]   = vc_out_vc_q[v];
       buf_rd_ready[v]  = pop[v];
     end
   end
@@ -115,7 +113,6 @@ module input_unit
       for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
         vc_state_q[v]    <= VC_IDLE;
         vc_out_port_q[v] <= '0;
-        vc_out_vc_q[v]   <= '0;
       end
     end else begin
       for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
@@ -125,12 +122,8 @@ module input_unit
           vc_out_port_q[v] <= PORT_W'(rc_port);
         end
 
-        if (va_grant_i[v]) begin
-          vc_state_q[v]  <= VC_ALLOC;
-          vc_out_vc_q[v] <= va_grant_vc_i;
-        end
-
-        // switch grant: a flit departs
+        // switch grant: a flit departs. A single-flit packet goes from
+        // ROUTED straight back to IDLE.
         if (pop[v]) begin
           if (buf_rd_flit[v].tail) begin
             vc_state_q[v] <= VC_IDLE;
@@ -147,10 +140,7 @@ module input_unit
     sa_flit_o = '0;
     for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
       if (sa_grant_i[v]) begin
-        sa_flit_o       = buf_rd_flit[v];
-        // rewrite the VC id to the allocated output VC; the vnet never
-        // changes (asserted below)
-        sa_flit_o.vc_id = vc_to_id(vc_out_vc_q[v]);
+        sa_flit_o = buf_rd_flit[v];
       end
     end
   end
@@ -190,16 +180,27 @@ module input_unit
       else $error("input_unit: VC %0d buffer overflow, flit sent without credit", v);
 
     a_no_vnet_change : assert property (@(posedge clk) disable iff (!rst_n)
-      sa_grant_i[v] |-> (vc_to_vnet(vc_out_vc_q[v]) == buf_rd_flit[v].vnet))
-      else $error("input_unit: VC %0d would move a packet from vnet %0d to vnet %0d", v, buf_rd_flit[v].vnet, vc_to_vnet(vc_out_vc_q[v]));
+      sa_grant_i[v] |-> (sa_flit_o.vnet == vc_to_vnet(VC_SEL_W'(v))))
+      else $error("input_unit: VC %0d would move a packet from vnet %0d to vnet %0d", v, vc_to_vnet(VC_SEL_W'(v)), sa_flit_o.vnet);
 
-    a_sa_only_when_allocated : assert property (@(posedge clk) disable iff (!rst_n)
-      sa_grant_i[v] |-> ((vc_state_q[v] == VC_ALLOC) || (vc_state_q[v] == VC_ACTIVE)))
-      else $error("input_unit: VC %0d sent a flit without owning an output VC", v);
+    // a packet keeps its VC index, not just its vnet; this is what gives
+    // per-VC FIFO order
+    a_no_vc_change : assert property (@(posedge clk) disable iff (!rst_n)
+      sa_grant_i[v] |-> (vc_index(sa_flit_o.vnet, sa_flit_o.vc_id) == VC_SEL_W'(v)))
+      else $error("input_unit: VC %0d sent a flit labelled VC %0d, point-to-point order is lost", v, vc_index(sa_flit_o.vnet, sa_flit_o.vc_id));
+
+    a_sa_only_when_routed : assert property (@(posedge clk) disable iff (!rst_n)
+      sa_grant_i[v] |-> ((vc_state_q[v] == VC_ROUTED) || (vc_state_q[v] == VC_ACTIVE)))
+      else $error("input_unit: VC %0d sent a flit with no route latched", v);
 
     a_body_only_after_head : assert property (@(posedge clk) disable iff (!rst_n)
       (sa_grant_i[v] && !buf_rd_flit[v].head) |-> (vc_state_q[v] == VC_ACTIVE))
       else $error("input_unit: VC %0d sent a body flit before its head", v);
+
+    // sa_head_o is what claims the output VC, so it has to agree with the flit
+    a_head_only_when_routed : assert property (@(posedge clk) disable iff (!rst_n)
+      (sa_grant_i[v] && buf_rd_flit[v].head) |-> (vc_state_q[v] == VC_ROUTED))
+      else $error("input_unit: VC %0d sent a head flit in state %0d", v, vc_state_q[v]);
   end
 `endif
 

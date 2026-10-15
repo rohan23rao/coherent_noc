@@ -22,7 +22,7 @@ MSG_NAMES = {0: "GetS", 1: "GetM", 2: "PutS", 3: "PutM", 4: "PutE",
              8: "FwdGetS", 9: "FwdGetM", 10: "Inv", 11: "PutAck",
              12: "Recall", 13: "RecallInv", 16: "Data", 17: "DataE",
              18: "DataOwner", 19: "InvAck", 20: "WbData", 22: "RecallAck"}
-VC_ST = "-RAX"   # IDLE, ROUTED, ALLOC, ACTIVE
+VC_ST = "-RX"   # IDLE, ROUTED, ACTIVE
 from tbutil import u
 
 NUM_TILES = 4
