@@ -39,7 +39,7 @@ def _sources():
         L1 / "l1_coh_fsm.sv", L1 / "mshr_file.sv", L1 / "l1_cache.sv",
         L2 / "dir_coh_fsm.sv", L2 / "l2_bank.sv", L2 / "tbe_file.sv",
         L2 / "dir_ctrl.sv",
-        NOC / "route_compute.sv", NOC / "input_unit.sv", NOC / "vc_allocator.sv",
+        NOC / "route_compute.sv", NOC / "input_unit.sv",
         NOC / "switch_allocator.sv", NOC / "crossbar.sv", NOC / "router.sv",
         NOC / "noc_top.sv",
         TILE / "tile_nic.sv", TILE / "tile_top.sv", TOP / "system_top.sv",

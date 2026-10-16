@@ -29,7 +29,6 @@ RTL_SRCS := \
 	$(RTL_DIR)/lib/sram_1rw.sv \
 	$(RTL_DIR)/noc/route_compute.sv \
 	$(RTL_DIR)/noc/input_unit.sv \
-	$(RTL_DIR)/noc/vc_allocator.sv \
 	$(RTL_DIR)/noc/switch_allocator.sv \
 	$(RTL_DIR)/noc/crossbar.sv \
 	$(RTL_DIR)/noc/router.sv \
@@ -106,7 +105,7 @@ lint-style:
 # Lint each module as its own top as well, so a module nothing instantiates
 # yet is still fully checked.
 LIB_MODULES := reset_sync rr_arbiter credit_counter fifo skid_buffer sram_1rw msg_hold
-NOC_MODULES := route_compute crossbar input_unit vc_allocator switch_allocator router noc_top mem_model mshr_file l1_coh_fsm dir_coh_fsm l1_cache l2_bank tbe_file dir_ctrl tile_nic tile_top
+NOC_MODULES := route_compute crossbar input_unit switch_allocator router noc_top mem_model mshr_file l1_coh_fsm dir_coh_fsm l1_cache l2_bank tbe_file dir_ctrl tile_nic tile_top
 
 # Second SystemVerilog front end. Skipped with a notice if slang is not
 # installed.

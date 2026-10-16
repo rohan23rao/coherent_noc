@@ -8,7 +8,6 @@
 ../rtl/lib/sram_1rw.sv
 ../rtl/noc/route_compute.sv
 ../rtl/noc/input_unit.sv
-../rtl/noc/vc_allocator.sv
 ../rtl/noc/switch_allocator.sv
 ../rtl/noc/crossbar.sv
 ../rtl/noc/router.sv
