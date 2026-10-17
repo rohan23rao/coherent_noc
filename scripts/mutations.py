@@ -9,7 +9,8 @@ L1FSM = "rtl/l1/l1_coh_fsm.sv"
 DIRFSM = "rtl/l2/dir_coh_fsm.sv"
 L1 = "rtl/l1/l1_cache.sv"
 DIR = "rtl/l2/dir_ctrl.sv"
-VCALLOC = "rtl/noc/vc_allocator.sv"
+SWALLOC = "rtl/noc/switch_allocator.sv"
+NIC = "rtl/tile/tile_nic.sv"
 
 RACE_TESTS = "tests/test_races.py"
 STRESS_TESTS = "tests/test_stress.py"
@@ -225,38 +226,54 @@ MUTATIONS = [
         case="test_r11_silent_upgrade_then_eviction",
     ),
     dict(
-        name="r12-vc-alloc-ignores-eligibility",
+        name="r12-sw-alloc-ignores-eligibility",
         race="R12",
-        file=VCALLOC,
-        why="A VC whose output port has no free VC in its vnet wins stage "
-            "one, yields no candidate and never advances the pointer, so a "
-            "blocked VN0 starves VN1 and VN2.",
-        find="""      .req_i       (eligible[p]),""",
-        replace="""      .req_i       (req_i[p]),""",
+        file=SWALLOC,
+        why="Stage one arbitrates over every VC with a flit and only then "
+            "checks that the winner can send. A VC whose output VC is busy "
+            "or out of credit wins, is dropped and never advances the "
+            "pointer, so a blocked VN0 starves VN1 and VN2.",
+        find="""      .req_i       (eligible[p]),
+      .take_i      (s1_take[p]),
+      .gnt_o       (s1_gnt[p]),
+      .gnt_valid_o (s1_valid[p]),
+      .gnt_idx_o   (s1_vc[p])
+    );
+""",
+        replace="""      .req_i       (req_i[p]),
+      .take_i      (s1_take[p]),
+      .gnt_o       (s1_gnt[p]),
+      .gnt_valid_o (),
+      .gnt_idx_o   (s1_vc[p])
+    );
+    assign s1_valid[p] = |(s1_gnt[p] & eligible[p]);
+""",
         test=RACE_TESTS,
         case="test_r12_blocked_vn0_does_not_stop_vn1_vn2",
     ),
 
     # ---- not in the race list: found by the random stress runs ----
     dict(
-        name="vc-lowest-free",
+        name="nic-vc-lowest-free",
         race="-",
-        file=VCALLOC,
-        why="Taking the lowest free output VC instead of keeping the "
-            "input's lets two messages between one pair of tiles arrive out "
-            "of order: a Put-Ack overtakes a forward.",
-        find="""        vc_cand[p][v]       = VC_SEL_W'(v);
-        vc_cand_valid[p][v] = !out_vc_busy_i[out_port_i[p][v]][VC_SEL_W'(v)];""",
-        replace="""        vc_cand[p][v]       = '0;
-        vc_cand_valid[p][v] = 1'b0;
-        for (int unsigned k = VCS_PER_VNET; k > 0; k--) begin
-          automatic logic [VC_SEL_W-1:0] idx =
-              vc_index(vc_to_vnet(VC_SEL_W'(v)), VC_ID_W'(k - 1));
-          if (!out_vc_busy_i[out_port_i[p][v]][idx]) begin
-            vc_cand[p][v]       = idx;
-            vc_cand_valid[p][v] = 1'b1;
-          end
-        end""",
+        file=NIC,
+        why="Injecting on the lowest free VC of the vnet instead of the "
+            "tile's own lets two messages between one pair of tiles arrive "
+            "out of order: a Put-Ack overtakes a forward.",
+        find="""      pk_free_vc[n]  = vc_index(vnet_e'(VNET_W'(n)),
+                                src_vc_id(TILE_ID_W'(TILE_ID)));
+      pk_has_free[n] = !out_vc_busy_q[pk_free_vc[n]] &&
+                       out_has_credit[pk_free_vc[n]];""",
+        replace="""      pk_free_vc[n]  = '0;
+      pk_has_free[n] = 1'b0;
+      for (int unsigned k = VCS_PER_VNET; k > 0; k--) begin
+        automatic logic [VC_SEL_W-1:0] idx =
+            vc_index(vnet_e'(VNET_W'(n)), VC_ID_W'(k - 1));
+        if (!out_vc_busy_q[idx] && out_has_credit[idx]) begin
+          pk_free_vc[n]  = idx;
+          pk_has_free[n] = 1'b1;
+        end
+      end""",
         test=STRESS_TESTS,
         case="test_stress_16_lines",
         env={"STRESS_REQUESTS": "8000"},
