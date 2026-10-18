@@ -144,7 +144,9 @@ def dump(dut, cycle: int, who: list) -> str:
                 continue
             occ = "".join(str(u(iu.gen_vc_buf[v].u_vc_buf.count_q))
                           for v in range(6))
-            op = "".join(PORTS[u(iu.vc_out_port_o[v])] for v in range(6))
+            # one-hot route; all zero until the VC has carried a packet
+            op = "".join((PORTS[u(iu.vc_route_q[v]).bit_length() - 1]
+                          if u(iu.vc_route_q[v]) else "-") for v in range(6))
             lines.append(f"    in {PORTS[p]} vc_state={st} occ={occ} out={op}")
     return "\n".join(lines)
 

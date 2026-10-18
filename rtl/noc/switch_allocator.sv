@@ -8,27 +8,36 @@
 // vnet. A head claims that output VC by winning the switch: at most one flit
 // is granted per output port per cycle, so two heads cannot claim the same
 // output VC.
+//
+// This is the router's longest path. Routes and grants are one-hot from the
+// route latch to the crossbar select, so every step is an AND-OR and nothing
+// is encoded and decoded again on the way.
 
 module switch_allocator
   import coh_pkg::*;
 (
-  input  logic                                                clk,
-  input  logic                                                rst_n,
+  input  logic                                                  clk,
+  input  logic                                                  rst_n,
 
-  // per input port, per input VC: a flit is waiting, and it is a head
-  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              req_i,
-  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              head_i,
-  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][PORT_W-1:0]  out_port_i,
+  // per input port, per input VC: a flit is waiting, it is a head, and the
+  // output port it is routed to (one-hot)
+  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                req_i,
+  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                head_i,
+  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] route_i,
 
   // output VC state, [output port][VC]
-  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              out_vc_busy_i,
-  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              has_credit_i,
+  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                out_vc_busy_i,
+  input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                has_credit_i,
 
-  output logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              grant_o,
+  output logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                grant_o,
 
-  // crossbar control, one entry per output port
-  output logic [NUM_PORTS-1:0]                                xbar_valid_o,
-  output logic [NUM_PORTS-1:0][PORT_W-1:0]                    xbar_sel_o
+  // per output VC: a flit leaves on it this cycle, and that flit is a head
+  output logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                send_o,
+  output logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                claim_o,
+
+  // crossbar control, [output port][input port], one-hot or zero
+  output logic [NUM_PORTS-1:0]                                  xbar_valid_o,
+  output logic [NUM_PORTS-1:0][NUM_PORTS-1:0]                   xbar_sel_o
 );
 
   // ---- eligibility, for every input VC, before stage 1 ----
@@ -37,6 +46,7 @@ module switch_allocator
   // stage 1, lose every cycle and hold the pointer, starving the other VCs on
   // that input port, including other vnets. Masking the request keeps a
   // blocked VC out of the arbitration.
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] can_send;
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] eligible;
 
   always_comb begin
@@ -47,19 +57,19 @@ module switch_allocator
         // between any pair of tiles. The coherence protocol needs that order:
         // a Put-Ack that passes a forward retires the cache's transaction
         // before the forward lands.
-        eligible[p][v] = req_i[p][v]
-                         && has_credit_i[out_port_i[p][v]][v]
-                         && !(head_i[p][v] && out_vc_busy_i[out_port_i[p][v]][v]);
+        can_send[p][v] = 1'b0;
+        for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+          can_send[p][v] |= route_i[p][v][o] && has_credit_i[o][v]
+                            && !(head_i[p][v] && out_vc_busy_i[o][v]);
+        end
+        eligible[p][v] = req_i[p][v] && can_send[p][v];
       end
     end
   end
 
   // ---- stage 1: one eligible VC per input port ----
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] s1_gnt;
-  logic [NUM_PORTS-1:0]                   s1_valid;
-  logic [NUM_PORTS-1:0][VC_SEL_W-1:0]     s1_vc;
   logic [NUM_PORTS-1:0]                   s1_take;
-  logic [NUM_PORTS-1:0][PORT_W-1:0]       s1_port;
 
   // advance only when stage 2 takes the winner, so a VC that loses stage 2 is
   // not rotated past
@@ -72,22 +82,22 @@ module switch_allocator
       .req_i       (eligible[p]),
       .take_i      (s1_take[p]),
       .gnt_o       (s1_gnt[p]),
-      .gnt_valid_o (s1_valid[p]),
-      .gnt_idx_o   (s1_vc[p])
+      .gnt_valid_o (),
+      .gnt_idx_o   ()
     );
-    assign s1_port[p] = out_port_i[p][s1_vc[p]];
   end
 
   // ---- stage 2: one input port per output port ----
   logic [NUM_PORTS-1:0][NUM_PORTS-1:0] s2_req;
   logic [NUM_PORTS-1:0][NUM_PORTS-1:0] s2_gnt;
-  logic [NUM_PORTS-1:0]                s2_valid;
-  logic [NUM_PORTS-1:0][PORT_W-1:0]    s2_idx;
 
   always_comb begin
     for (int unsigned o = 0; o < NUM_PORTS; o++) begin
       for (int unsigned p = 0; p < NUM_PORTS; p++) begin
-        s2_req[o][p] = s1_valid[p] && (s1_port[p] == PORT_W'(o));
+        s2_req[o][p] = 1'b0;
+        for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+          s2_req[o][p] |= s1_gnt[p][v] && route_i[p][v][o];
+        end
       end
     end
   end
@@ -101,25 +111,35 @@ module switch_allocator
       .req_i       (s2_req[o]),
       .take_i      (1'b1),
       .gnt_o       (s2_gnt[o]),
-      .gnt_valid_o (s2_valid[o]),
-      .gnt_idx_o   (s2_idx[o])
+      .gnt_valid_o (xbar_valid_o[o]),
+      .gnt_idx_o   ()
     );
   end
 
-  // ---- collect grants, drive the crossbar ----
-  always_comb begin
-    grant_o      = '0;
-    s1_take      = '0;
-    xbar_valid_o = '0;
-    xbar_sel_o   = '0;
+  assign xbar_sel_o = s2_gnt;
 
+  // ---- collect grants ----
+  always_comb begin
+    for (int unsigned p = 0; p < NUM_PORTS; p++) begin
+      s1_take[p] = 1'b0;
+      for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+        s1_take[p] |= s2_gnt[o][p];
+      end
+      grant_o[p] = s1_gnt[p] & {VCS_PER_PORT{s1_take[p]}};
+    end
+  end
+
+  // ---- departures per output VC ----
+  // A flit from input VC v leaves on output VC v of the port its input won.
+  // Taken from the two stage grants, not from grant_o, which is a level later.
+  always_comb begin
     for (int unsigned o = 0; o < NUM_PORTS; o++) begin
-      xbar_valid_o[o] = s2_valid[o];
-      xbar_sel_o[o]   = s2_idx[o];
-      for (int unsigned p = 0; p < NUM_PORTS; p++) begin
-        if (s2_gnt[o][p]) begin
-          grant_o[p] = s1_gnt[p];
-          s1_take[p] = 1'b1;
+      for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+        send_o[o][v]  = 1'b0;
+        claim_o[o][v] = 1'b0;
+        for (int unsigned p = 0; p < NUM_PORTS; p++) begin
+          send_o[o][v]  |= s2_gnt[o][p] && s1_gnt[p][v];
+          claim_o[o][v] |= s2_gnt[o][p] && s1_gnt[p][v] && head_i[p][v];
         end
       end
     end
@@ -138,6 +158,13 @@ module switch_allocator
     a_grant_implies_eligible : assert property (@(posedge clk) disable iff (!rst_n)
       (|grant_o[p]) |-> ((grant_o[p] & eligible[p]) == grant_o[p]))
       else $error("switch_allocator: input port %0d granted a VC that could not send", p);
+
+    // the AND-OR selects above are only muxes while the route is one-hot
+    for (genvar v = 0; v < int'(VCS_PER_PORT); v++) begin : gen_route_asserts
+      a_route_onehot : assert property (@(posedge clk) disable iff (!rst_n)
+        req_i[p][v] |-> $onehot(route_i[p][v]))
+        else $error("switch_allocator: input port %0d VC %0d has a flit and route %b, not one-hot", p, v, route_i[p][v]);
+    end
   end
 
   for (genvar o = 0; o < int'(NUM_PORTS); o++) begin : gen_sa_out_asserts
