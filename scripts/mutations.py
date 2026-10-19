@@ -233,20 +233,25 @@ MUTATIONS = [
             "checks that the winner can send. A VC whose output VC is busy "
             "or out of credit wins, is dropped and never advances the "
             "pointer, so a blocked VN0 starves VN1 and VN2.",
-        find="""      .req_i       (eligible[p]),
+        find="""    rr_arbiter #(
+      .N (VCS_PER_PORT)
+    ) u_s1 (
+      .clk         (clk),
+      .rst_n       (rst_n),
+      .req_i       (eligible[p]),
       .take_i      (s1_take[p]),
       .gnt_o       (s1_gnt[p]),
-      .gnt_valid_o (s1_valid[p]),
-      .gnt_idx_o   (s1_vc[p])
-    );
 """,
-        replace="""      .req_i       (req_i[p]),
+        replace="""    logic [VCS_PER_PORT-1:0] s1_any;
+    assign s1_gnt[p] = s1_any & eligible[p];
+    rr_arbiter #(
+      .N (VCS_PER_PORT)
+    ) u_s1 (
+      .clk         (clk),
+      .rst_n       (rst_n),
+      .req_i       (req_i[p]),
       .take_i      (s1_take[p]),
-      .gnt_o       (s1_gnt[p]),
-      .gnt_valid_o (),
-      .gnt_idx_o   (s1_vc[p])
-    );
-    assign s1_valid[p] = |(s1_gnt[p] & eligible[p]);
+      .gnt_o       (s1_any),
 """,
         test=RACE_TESTS,
         case="test_r12_blocked_vn0_does_not_stop_vn1_vn2",
