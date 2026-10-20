@@ -41,6 +41,7 @@ module router
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_req;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_head;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] vc_route;
+  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_sel;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_grant;
   flit_t [NUM_PORTS-1:0]                                sa_flit;
 
@@ -59,6 +60,7 @@ module router
       .sa_req_o       (sa_req[p]),
       .sa_head_o      (sa_head[p]),
       .vc_route_o     (vc_route[p]),
+      .sa_sel_i       (sa_sel[p]),
       .sa_grant_i     (sa_grant[p]),
       .sa_flit_o      (sa_flit[p])
     );
@@ -118,6 +120,7 @@ module router
     .route_i       (vc_route),
     .out_vc_busy_i (out_vc_busy_q),
     .has_credit_i  (has_credit),
+    .sel_o         (sa_sel),
     .grant_o       (sa_grant),
     .send_o        (credit_send),
     .claim_o       (out_vc_claim),

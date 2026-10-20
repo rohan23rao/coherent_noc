@@ -29,6 +29,10 @@ module switch_allocator
   input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                out_vc_busy_i,
   input  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                has_credit_i,
 
+  // sel_o is the stage-1 winner of each input port, grant_o the winner that
+  // also took stage 2. The flit mux runs on sel_o so it does not wait for
+  // stage 2; grant_o pops the buffer.
+  output logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                sel_o,
   output logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                grant_o,
 
   // per output VC: a flit leaves on it this cycle, and that flit is a head
@@ -116,6 +120,7 @@ module switch_allocator
     );
   end
 
+  assign sel_o      = s1_gnt;
   assign xbar_sel_o = s2_gnt;
 
   // ---- collect grants ----
