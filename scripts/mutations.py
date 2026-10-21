@@ -14,6 +14,7 @@ NIC = "rtl/tile/tile_nic.sv"
 
 RACE_TESTS = "tests/test_races.py"
 STRESS_TESTS = "tests/test_stress.py"
+NOC_SYSTEM_TESTS = "tests/test_protocol_noc.py"
 
 MUTATIONS = [
     dict(
@@ -257,7 +258,20 @@ MUTATIONS = [
         case="test_r12_blocked_vn0_does_not_stop_vn1_vn2",
     ),
 
-    # ---- not in the race list: found by the random stress runs ----
+    # ---- not in the race list: found by the random runs ----
+    dict(
+        name="sw-alloc-no-vc-turn",
+        race="-",
+        file=SWALLOC,
+        why="Without a turn per output VC, heads waiting for the same VC are "
+            "only separated by the stage-two pointer, which other traffic on "
+            "the port moves. One input can win the VC every time it frees "
+            "and the other never gets through.",
+        find="""                            && !(head_i[p][v] && (out_vc_busy_i[o][v] || blocked_q[o][v][p]));""",
+        replace="""                            && !(head_i[p][v] && out_vc_busy_i[o][v]);""",
+        test=NOC_SYSTEM_TESTS,
+        case="test_random_over_network",
+    ),
     dict(
         name="nic-vc-lowest-free",
         race="-",
