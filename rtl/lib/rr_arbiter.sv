@@ -1,5 +1,5 @@
-// Round-robin arbiter, mask-and-rotate. Shared by VC allocation, switch
-// allocation and the L1 request FSM.
+// Round-robin arbiter, mask-and-rotate. Used by the switch allocator, the L1's
+// retirement pick and the network interface.
 //
 // gnt_o, gnt_valid_o and gnt_idx_o are combinational in req_i: an allocator
 // stage needs the grant in the cycle it presents the request. Only the

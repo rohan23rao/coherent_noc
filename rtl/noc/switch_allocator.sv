@@ -1,7 +1,8 @@
 // Separable input-first switch allocator, two round-robin stages.
 //   stage 1: one VC per input port
 //   stage 2: one input port per output port
-// Combinational.
+// Both stages are combinational; only the pointers and the per-VC turn are
+// registered.
 //
 // There is no VC allocation stage. A packet keeps its VC index on every hop,
 // so input VC v can only use VC v of its routed output port and never leaves
@@ -9,10 +10,11 @@
 // flit is granted per output port per cycle, so two heads cannot claim the
 // same output VC.
 //
-// Heads waiting for the same output VC take turns (one round-robin pointer
-// per output VC). The switch stages alone do not give that: the stage-2
-// pointer of a port is moved by every flit that leaves on it, so with other
-// traffic on the port the same input can win the VC every time it frees.
+// Heads waiting for the same output VC take turns. The switch stages alone do
+// not give that: the stage-2 pointer of a port is moved by every flit that
+// leaves on it, so with other traffic on the port the same input can win the
+// VC every time it frees. The turn is worked out a cycle ahead and registered
+// as a mask of the inputs that have to wait, so it costs one AND here.
 //
 // This is the router's longest path. Routes and grants are one-hot from the
 // route latch to the crossbar select, so every step is an AND-OR and nothing
