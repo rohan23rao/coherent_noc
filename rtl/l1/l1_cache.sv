@@ -111,7 +111,7 @@ module l1_cache
   // 64-to-1 read is out of the cycle that also has to decide and write.
   //
   // A row is loaded with the array as it will be after this cycle's writes:
-  // every writer below is also a bypass into the rows. a_row_current checks
+  // every writer below is also a bypass into the rows. a_*_row_current check
   // that a row in use equals the array.
   localparam int unsigned ROWS    = 3;
   localparam int unsigned ROW_S1  = 0;
