@@ -67,6 +67,7 @@ default 100,000 requests for the first three, 50,000 for the last two.
 | `a_vn1_event_legal`, `a_vn2_event_legal`, `a_no_illegal_event` | `l1_cache.sv`, `dir_ctrl.sv` | no message hits a blank table cell |
 | `a_one_hit_way` | `l1_cache.sv` | a line is in at most one way of its set |
 | `a_ack_never_positive_after_data` | `l1_cache.sv` | AckCount is never added twice |
+| `a_s1_row_current`, `a_vn1_row_current`, `a_vn2_row_current` | `l1_cache.sv` | a row register in use equals its set in the array |
 | `a_no_duplicate_address` | `mshr_file.sv`, `tbe_file.sv` | one entry per line |
 | `a_l2_copy_current` | `dir_ctrl.sv` | a line written as I or S has a current L2 copy |
 | `a_no_vc_change`, `a_no_vnet_change` | `input_unit.sv` | a packet keeps its VC and its network |
@@ -87,7 +88,7 @@ to 200 cycles. The L1's VN2 input has no assertion: its ready is tied high.
 replaces one piece of RTL text, which must occur exactly once, runs the one
 named test case and restores the file. KILLED if the test fails, SURVIVED if
 it passes; the exit status is nonzero unless every mutation is killed. The
-three stress mutations run with 8000 requests.
+four stress mutations run with 8000 requests.
 
 | Mutation | Breaks | Test that must fail |
 | --- | --- | --- |
@@ -106,6 +107,7 @@ three stress mutations run with 8000 requests.
 | `sw-alloc-no-vc-turn` | heads waiting for one output VC no longer take turns | `test_random_over_network` |
 | `nic-vc-lowest-free` | NIC injects on the lowest free VC, not the tile's own | `test_stress_16_lines` |
 | `s1-ignores-coherence-writes` | core request overwrites a VN1 or VN2 state change on its line | `test_stress_racing_same_line` |
+| `row-misses-response-write` | a response's state write is not bypassed into the row registers | `test_stress_racing_same_line` |
 | `pute-leaves-l2-stale` | PutE from the owner does not mark the L2 copy current | `test_stress_l2_capacity_pressure` |
 
 R10 has no mutation: it is a measurement and has no arc to remove.
