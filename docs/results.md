@@ -1,6 +1,6 @@
 # Results
 
-Everything here is read from `results/v1`, `v2` and `v3` by
+Everything here is read from `results/v1` to `v4` by
 `scripts/report.py`, which prints the tables and draws the plots. One
 directory per iteration: `bench.json` from simulation, `synth/*.json` from
 synthesis.
@@ -55,6 +55,7 @@ and flop counts do not include the arrays.
 
 | | clock, ns | hit, cycles | miss, cycles | miss, ns | ops / 1000 cycles | M ops / s | cells | flops |
 |---|---|---|---|---|---|---|---|---|
+| **v4** | 1.08 | 2 | 23 | 24.8 | 289 | 268 | 236,494 | 46,192 |
 | **v3** | 1.27 | 2 | 23 | 29.1 | 289 | 228 | 241,395 | 46,062 |
 | **v2** | 3.32 | 2 | 26 | 86.3 | 269 | 81 | 247,712 | 45,540 |
 | **v1** | no L1 netlist | 2 | 26 |  | 269 |  |  |  |
@@ -71,48 +72,48 @@ Throughput is the 512-line run. Cells and flops are one tile.
 
 ASAP7, typical corner (0.70 V, 25 C)
 
-| block | v3 | v2 | v1 |
-|---|---|---|---|
-| L1 cache | 1.27 ns, 50.9k cells, 5,966 flops | 3.32 ns, 51.4k cells, 5,639 flops | no netlist |
-| L2 + directory | 0.98 ns (as v2) | 0.98 ns, 98.9k cells, 19,378 flops | 1.00 ns, 104.8k cells, 21,124 flops |
-| router | 0.84 ns, 78.0k cells, 17,965 flops | 1.27 ns (as v1) | 1.27 ns, 83.8k cells, 17,770 flops |
-| NIC | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns, 13.6k cells, 2,753 flops |
+| block | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|
+| L1 cache | 1.08 ns, 46.0k cells, 6,096 flops | 1.27 ns, 50.9k cells, 5,966 flops | 3.32 ns, 51.4k cells, 5,639 flops | no netlist |
+| L2 + directory | 0.98 ns (as v2) | 0.98 ns (as v2) | 0.98 ns, 98.9k cells, 19,378 flops | 1.00 ns, 104.8k cells, 21,124 flops |
+| router | 0.84 ns (as v3) | 0.84 ns, 78.0k cells, 17,965 flops | 1.27 ns (as v1) | 1.27 ns, 83.8k cells, 17,770 flops |
+| NIC | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns, 13.6k cells, 2,753 flops |
 
 ![clock period by block](img/clock_period.png)
 
 ASAP7, slow corner (0.63 V, 100 C)
 
-| block | v3 | v2 | v1 |
-|---|---|---|---|
-| L1 cache | 1.92 ns | 4.96 ns | no netlist |
-| L2 + directory | 1.47 ns (as v2) | 1.47 ns | 1.50 ns |
-| router | 1.27 ns | 1.92 ns (as v1) | 1.92 ns |
-| NIC | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns |
+| block | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|
+| L1 cache | 1.61 ns | 1.92 ns | 4.96 ns | no netlist |
+| L2 + directory | 1.47 ns (as v2) | 1.47 ns (as v2) | 1.47 ns | 1.50 ns |
+| router | 1.27 ns (as v3) | 1.27 ns | 1.92 ns (as v1) | 1.92 ns |
+| NIC | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns |
 
 sky130, typical corner (1.80 V, 25 C)
 
-| block | v3 | v2 | v1 |
-|---|---|---|---|
-| L1 cache | 7.30 ns | 20.81 ns | no netlist |
-| L2 + directory | 6.52 ns (as v2) | 6.52 ns | 6.47 ns |
-| router | 5.38 ns | 9.03 ns (as v1) | 9.03 ns |
-| NIC | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns |
+| block | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|
+| L1 cache | 6.42 ns | 7.30 ns | 20.81 ns | no netlist |
+| L2 + directory | 6.52 ns (as v2) | 6.52 ns (as v2) | 6.52 ns | 6.47 ns |
+| router | 5.38 ns (as v3) | 5.38 ns | 9.03 ns (as v1) | 9.03 ns |
+| NIC | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns |
 
 ## Latency and throughput
 
-| cycles, best case | v3 | v2 | v1 |
-|---|---|---|---|
-| load, hit | 2 | 2 | 2 |
-| store, hit | 2 | 2 | 2 |
-| load miss, line in L2, home tile | 19 | 20 | 20 |
-| load miss, line in L2, 1 hop | 23 | 26 | 26 |
-| load miss, line in L2, 2 hops | 27 | 32 | 32 |
-| load miss, from memory, 1 hop | 35 | 38 | 38 |
-| load, line owned by another core | 32 | 34 | 34 |
-| store, line owned by another core | 36 | 40 | 40 |
-| store upgrade, 3 sharers to invalidate | 39 | 46 | 46 |
-| 4 cores, random over 512 lines, ops/kcycle | 289 | 269 | 269 |
-| 4 cores, random over 16 lines, ops/kcycle | 272 | 249 | 253 |
+| cycles, best case | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|
+| load, hit | 2 | 2 | 2 | 2 |
+| store, hit | 2 | 2 | 2 | 2 |
+| load miss, line in L2, home tile | 19 | 19 | 20 | 20 |
+| load miss, line in L2, 1 hop | 23 | 23 | 26 | 26 |
+| load miss, line in L2, 2 hops | 27 | 27 | 32 | 32 |
+| load miss, from memory, 1 hop | 35 | 35 | 38 | 38 |
+| load, line owned by another core | 32 | 32 | 34 | 34 |
+| store, line owned by another core | 36 | 36 | 40 | 40 |
+| store upgrade, 3 sharers to invalidate | 39 | 39 | 46 | 46 |
+| 4 cores, random over 512 lines, ops/kcycle | 289 | 289 | 269 | 269 |
+| 4 cores, random over 16 lines, ops/kcycle | 272 | 272 | 249 | 253 |
 
 The 512-line run is mostly private data: misses and evictions. The 16-line
 run is four cores fighting over the same lines, so most stores have to take
@@ -124,6 +125,7 @@ The commit each set of results was measured at.
 
 | | commit |
 |---|---|
+| v4 | `556bd42` |
 | v3 | `468a63d` |
 | v2 | `4ac8d5f` |
 | v1 | `c421453` |
