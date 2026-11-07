@@ -8,7 +8,7 @@ L2 and the SRAM macros.
 
 I built it to learn how a coherence protocol, the caches under it and the
 network between them constrain each other, and then reworked the
-microarchitecture twice to bring the clock period down.
+microarchitecture three times to bring the clock period down.
 
 ![architecture](docs/img/arch.png)
 
@@ -20,6 +20,7 @@ and route.
 
 | | clock, ns | hit, cycles | miss, cycles | miss, ns | ops / 1000 cycles | M ops / s | cells | flops |
 |---|---|---|---|---|---|---|---|---|
+| **v4** | 1.08 | 2 | 23 | 24.8 | 289 | 268 | 236,494 | 46,192 |
 | **v3** | 1.27 | 2 | 23 | 29.1 | 289 | 228 | 241,395 | 46,062 |
 | **v2** | 3.32 | 2 | 26 | 86.3 | 269 | 81 | 247,712 | 45,540 |
 | **v1** | no L1 netlist | 2 | 26 |  | 269 |  |  |  |
@@ -43,6 +44,31 @@ How these are measured and what they leave out is in
 
 Newest first. Each one started from what the synthesis and timing reports of
 the one before it said.
+
+### v4: tag lookup
+
+**What the reports said.** With the interfaces registered, the three lookups
+in the L1 (core request, forward, response) had the same shape and almost
+the same delay: take a set index from a flop, read two tags and two states
+out of 128 flop entries, compare, go through the MESI table, write the new
+state back. Reading and comparing was about 0.7 ns of the 1.27.
+
+**What changed.** The read moved a cycle earlier. Each lookup knows its set
+before it needs the tags, so the row is read then and held in a register,
+and the lookup starts from flops. An SRAM tag array would have forced this
+from the start; flops let me read and decide in one cycle, and the clock
+paid for it.
+
+A row has to stay right while it waits. The six places that wrote tag or
+state became six explicit write ports, applied to the array in one place and
+bypassed into any row holding the same set. An assertion compares each row
+with the array whenever it is used.
+
+**Result.** The L1 went from 1.27 to 1.08 ns with 10% fewer cells, and
+since it was the slowest block the clock went with it. Cycle counts are the
+same as v3, so the one-hop miss is 24.8 ns.
+
+**Cost.** 130 flops. No cycles.
 
 ### v3: timing
 
@@ -160,16 +186,17 @@ that hold it before reusing the way, which is what keeps the L2 inclusive.
 
 ## What limits it now
 
-The L1, at 1.27 ns. All three of its lookups (core request, forward,
-response) take a set index from a flop, read two tags and two states out of
-128 flop entries, compare, go through the MESI table and write the new state
-back, in one cycle. Reading and comparing is about 0.7 ns of it.
+Still the L1, at 1.08 ns, but the path is no longer inside it. It starts at
+the core's address input, picks the set and reads the row through the write
+bypass. My constraints give the core 40% of the cycle before that address
+arrives. Flop to flop the L1 is at about 0.93 ns.
 
-The read does not have to be in that cycle. Each lookup knows its set a
-cycle before it needs the tags, so the row could be read then into a
-register, with a bypass from everything that writes the array. That is the
-next iteration. After it the directory (0.98 ns) and the network interface
-(0.94 ns) are close enough behind that all three would have to move.
+That leaves the L1 at 0.93, the directory at 0.98, the network interface at
+0.94 and the router at 0.84 ns: four blocks within 15% of each other, which
+is also about three times the run-to-run noise of the flow. There is no
+single path left to fix. A shorter clock from here means another pipeline
+stage in each block, and before doing that I would want numbers with wires
+in them, which means place and route.
 
 ## Verification
 
@@ -177,7 +204,7 @@ next iteration. After it the directory (0.98 ns) and the network interface
 and messages held back at random. A Python model of both protocol tables is
 checked cell by cell against the RTL. Functional coverage has a bin for
 every table cell and every race, and the stress test fails if one stays
-empty. 16 mutations of the RTL, most of them one race arc removed, are each
+empty. 17 mutations of the RTL, most of them one race arc removed, are each
 killed by a named test. Details in [docs/verification.md](docs/verification.md).
 
 No formal proofs and no gate-level simulation.
