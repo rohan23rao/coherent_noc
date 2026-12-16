@@ -27,13 +27,19 @@
 // The tag array holds the coherence state of every resident or incoming line,
 // transient states included. A miss writes tag and transient state at
 // allocation so a forward for the line finds it; an upgrade (S + Store) moves
-// the resident line to SM_AD in place. The MSHR holds fill data, ack count, the
-// core's tag and the final state to install at retirement. Only an eviction
-// keeps its state in the MSHR, because its array entry is already given up.
+// the resident line to SM_AD in place. The MSHR holds the ack count, the core's
+// tag and the final state to install at retirement, and no line data. Only an
+// eviction keeps its state in the MSHR, because its array entry is already
+// given up.
 //
-// The array stays transient until retirement, when data and stable state are
-// written together. A load arriving between the response and the install stalls
-// instead of reading stale data under an M state.
+// Lines wait in buffers sized for the job. An arriving line goes through the
+// fill buffer into its way in the next cycle. A dirty victim sits in the
+// writeback buffer until its Put-Ack, and a forward for it is answered from
+// there.
+//
+// The array state stays transient until retirement, which installs the stable
+// state and answers the core. A load arriving between the data and the install
+// stalls instead of reading the line under a state that is not final yet.
 
 module l1_cache
   import coh_pkg::*;
