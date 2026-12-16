@@ -3,11 +3,16 @@
 //   stage 2: one input port per output port
 // Combinational.
 //
-// There is no VC allocation. A packet keeps its VC index on every hop, so
-// input VC v can only use VC v of its routed output port and never leaves its
-// vnet. A head claims that output VC by winning the switch: at most one flit
-// is granted per output port per cycle, so two heads cannot claim the same
-// output VC.
+// There is no VC allocation stage. A packet keeps its VC index on every hop,
+// so input VC v can only use VC v of its routed output port and never leaves
+// its vnet. A head claims that output VC by winning the switch: at most one
+// flit is granted per output port per cycle, so two heads cannot claim the
+// same output VC.
+//
+// Heads waiting for the same output VC take turns (one round-robin pointer
+// per output VC). The switch stages alone do not give that: the stage-2
+// pointer of a port is moved by every flit that leaves on it, so with other
+// traffic on the port the same input can win the VC every time it frees.
 //
 // This is the router's longest path. Routes and grants are one-hot from the
 // route latch to the crossbar select, so every step is an AND-OR and nothing
@@ -44,12 +49,82 @@ module switch_allocator
   output logic [NUM_PORTS-1:0][NUM_PORTS-1:0]                   xbar_sel_o
 );
 
+  // ---- whose turn it is on each output VC ----
+  // Worked out one cycle ahead and registered, so the allocation path below
+  // still starts at flops. blocked_q[o][v][p] says a head at input p has to
+  // let another input go first on output VC (o, v).
+  //
+  // A head that arrives when nobody was waiting is not blocked and can go in
+  // its first cycle. If two arrive together the switch picks one and the
+  // other is in the rotation from then on.
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] head_wait;
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] turn_mask_q;  // inputs after the last claimer
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] turn_after;
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] turn_pick;
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] blocked_d;
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] blocked_q;
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0]                claim;
+
+  always_comb begin
+    for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+      for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+        for (int unsigned p = 0; p < NUM_PORTS; p++) begin
+          head_wait[o][v][p] = req_i[p][v] && head_i[p][v] && route_i[p][v][o];
+        end
+
+        // first waiting input after the last claimer, else the lowest
+        turn_after[o][v] = head_wait[o][v] & turn_mask_q[o][v];
+        turn_pick[o][v]  = '0;
+        for (int unsigned p = NUM_PORTS; p > 0; p--) begin
+          if ((|turn_after[o][v]) ? turn_after[o][v][p-1] : head_wait[o][v][p-1]) begin
+            turn_pick[o][v]      = '0;
+            turn_pick[o][v][p-1] = 1'b1;
+          end
+        end
+
+        blocked_d[o][v] = (|head_wait[o][v]) ? ~turn_pick[o][v] : '0;
+      end
+    end
+  end
+
+  // inputs above the one that won output port o this cycle
+  logic [NUM_PORTS-1:0][NUM_PORTS-1:0] after_winner;
+
+  always_comb begin
+    for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+      after_winner[o] = '0;
+      for (int unsigned p = 1; p < NUM_PORTS; p++) begin
+        after_winner[o][p] = after_winner[o][p-1] || xbar_sel_o[o][p-1];
+      end
+    end
+  end
+
+  // A claim blocks every input for the next cycle. The VC is busy then
+  // anyway, and blocked_d of this cycle was worked out with the old pointer.
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      turn_mask_q <= '0;
+      blocked_q   <= '0;
+    end else begin
+      for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+        for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+          if (claim[o][v]) begin
+            blocked_q[o][v]   <= '1;
+            turn_mask_q[o][v] <= after_winner[o];
+          end else begin
+            blocked_q[o][v] <= blocked_d[o][v];
+          end
+        end
+      end
+    end
+  end
+
   // ---- eligibility, for every input VC, before stage 1 ----
   // The stage-1 pointer only advances on a taken grant. A VC that cannot send
-  // (no credit, or a head whose output VC another packet holds) would win
-  // stage 1, lose every cycle and hold the pointer, starving the other VCs on
-  // that input port, including other vnets. Masking the request keeps a
-  // blocked VC out of the arbitration.
+  // (no credit, or a head whose output VC is held or is another input's turn)
+  // would win stage 1, lose every cycle and hold the pointer, starving the
+  // other VCs on that input port, including other vnets. Masking the request
+  // keeps a blocked VC out of the arbitration.
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] can_send;
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0] eligible;
 
@@ -64,7 +139,7 @@ module switch_allocator
         can_send[p][v] = 1'b0;
         for (int unsigned o = 0; o < NUM_PORTS; o++) begin
           can_send[p][v] |= route_i[p][v][o] && has_credit_i[o][v]
-                            && !(head_i[p][v] && out_vc_busy_i[o][v]);
+                            && !(head_i[p][v] && (out_vc_busy_i[o][v] || blocked_q[o][v][p]));
         end
         eligible[p][v] = req_i[p][v] && can_send[p][v];
       end
@@ -140,15 +215,17 @@ module switch_allocator
   always_comb begin
     for (int unsigned o = 0; o < NUM_PORTS; o++) begin
       for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-        send_o[o][v]  = 1'b0;
-        claim_o[o][v] = 1'b0;
+        send_o[o][v] = 1'b0;
+        claim[o][v]  = 1'b0;
         for (int unsigned p = 0; p < NUM_PORTS; p++) begin
-          send_o[o][v]  |= s2_gnt[o][p] && s1_gnt[p][v];
-          claim_o[o][v] |= s2_gnt[o][p] && s1_gnt[p][v] && head_i[p][v];
+          send_o[o][v] |= s2_gnt[o][p] && s1_gnt[p][v];
+          claim[o][v]  |= s2_gnt[o][p] && s1_gnt[p][v] && head_i[p][v];
         end
       end
     end
   end
+
+  assign claim_o = claim;
 
 `ifndef SYNTHESIS
   for (genvar p = 0; p < int'(NUM_PORTS); p++) begin : gen_sa_in_asserts
@@ -172,7 +249,38 @@ module switch_allocator
     end
   end
 
+  // passed_q[o][v][p]: how many times another input has claimed output VC
+  // (o, v) while a head at input p was waiting for it
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0][3:0] passed_q;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      passed_q <= '0;
+    end else begin
+      for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+        for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+          for (int unsigned p = 0; p < NUM_PORTS; p++) begin
+            if (!head_wait[o][v][p] || (claim[o][v] && xbar_sel_o[o][p])) begin
+              passed_q[o][v][p] <= '0;
+            end else if (claim[o][v] && (passed_q[o][v][p] != '1)) begin
+              passed_q[o][v][p] <= passed_q[o][v][p] + 4'd1;
+            end
+          end
+        end
+      end
+    end
+  end
+
   for (genvar o = 0; o < int'(NUM_PORTS); o++) begin : gen_sa_out_asserts
+    for (genvar v = 0; v < int'(VCS_PER_PORT); v++) begin : gen_turn_asserts
+      // a waiting head is passed at most once by each other input port
+      for (genvar p = 0; p < int'(NUM_PORTS); p++) begin : gen_fair_asserts
+        a_vc_turn_fair : assert property (@(posedge clk) disable iff (!rst_n)
+          passed_q[o][v][p] < 4'(NUM_PORTS))
+          else $error("switch_allocator: head at input %0d passed %0d times for output port %0d VC %0d", p, passed_q[o][v][p], o, v);
+      end
+    end
+
     // the crossbar does no arbitration and relies on this
     a_one_input_per_output : assert property (@(posedge clk) disable iff (!rst_n)
       $onehot0(s2_gnt[o]))
