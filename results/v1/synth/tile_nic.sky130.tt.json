@@ -1,0 +1,44 @@
+{
+  "top": "tile_nic",
+  "pdk": "sky130",
+  "corner": "tt",
+  "target_ps": 2500.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 11933,
+  "flops": 2753,
+  "area_um2": 128699.6832,
+  "fanout_buffers": 128,
+  "sram_clk_to_q_ps": 1200,
+  "sram_setup_ps": 300,
+  "min_period_ns": 4.707,
+  "critical_path": {
+    "start": "l1_vn2_valid_i",
+    "end": "flit_o[11]",
+    "levels": 14
+  },
+  "fmax_mhz": 212.4,
+  "worst_stage_ns": 0.4298,
+  "worst_stage_fanout": 16,
+  "yosys_seconds": 32.5,
+  "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "outdir": "/home/user/coherent_noc/syn/out/tile_nic.sky130.tt",
+  "tried": [
+    {
+      "target_ps": 2500.0,
+      "critical_path_ns": 4.707,
+      "cells": 11933,
+      "area_um2": 128699.6832
+    },
+    {
+      "target_ps": 8000.0,
+      "critical_path_ns": 5.3184,
+      "cells": 11933,
+      "area_um2": 128610.848
+    }
+  ],
+  "corners": {
+    "tt": 4.707
+  }
+}

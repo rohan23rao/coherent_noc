@@ -1,0 +1,44 @@
+{
+  "top": "router",
+  "pdk": "sky130",
+  "corner": "tt",
+  "target_ps": 2500.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 61505,
+  "flops": 17770,
+  "area_um2": 810783.855999,
+  "fanout_buffers": 1359,
+  "sram_clk_to_q_ps": 1200,
+  "sram_setup_ps": 300,
+  "min_period_ns": 9.0308,
+  "critical_path": {
+    "start": "gen_input_unit[4].u_input_unit.vc_out_port_q[0]_$_DFFE_PN0P__Q_2",
+    "end": "gen_out_port[1].gen_out_vc[0].u_credit.credits_q_$_DFFE_PN1P__Q",
+    "levels": 37
+  },
+  "fmax_mhz": 110.7,
+  "worst_stage_ns": 0.5289,
+  "worst_stage_fanout": 8,
+  "yosys_seconds": 107.2,
+  "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "outdir": "/home/user/coherent_noc/syn/out/router.sky130.tt",
+  "tried": [
+    {
+      "target_ps": 2500.0,
+      "critical_path_ns": 9.0308,
+      "cells": 61505,
+      "area_um2": 810783.855999
+    },
+    {
+      "target_ps": 8000.0,
+      "critical_path_ns": 9.3711,
+      "cells": 61505,
+      "area_um2": 810390.979199
+    }
+  ],
+  "corners": {
+    "tt": 9.0308
+  }
+}
