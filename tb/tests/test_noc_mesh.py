@@ -30,8 +30,8 @@ def _sources():
     return [
         lib("rr_arbiter"), lib("credit_counter"), lib("fifo"),
         NOC / "route_compute.sv", NOC / "input_unit.sv",
-        NOC / "vc_allocator.sv", NOC / "switch_allocator.sv",
-        NOC / "crossbar.sv", NOC / "router.sv", NOC / "noc_top.sv",
+        NOC / "switch_allocator.sv", NOC / "crossbar.sv",
+        NOC / "router.sv", NOC / "noc_top.sv",
     ]
 
 
