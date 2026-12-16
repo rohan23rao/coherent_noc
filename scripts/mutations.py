@@ -310,6 +310,19 @@ MUTATIONS = [
         env={"STRESS_REQUESTS": "8000"},
     ),
     dict(
+        name="row-misses-response-write",
+        race="-",
+        file=L1,
+        why="A response's state change is written to the array but not "
+            "bypassed into the row registers, so a lookup of the same set in "
+            "the next cycle works on the old state.",
+        find="""        if (wr_en[k] && (wr_set[k] == row_set[r])) begin""",
+        replace="""        if (wr_en[k] && (k != WR_VN2) && (wr_set[k] == row_set[r])) begin""",
+        test=STRESS_TESTS,
+        case="test_stress_racing_same_line",
+        env={"STRESS_REQUESTS": "8000"},
+    ),
+    dict(
         name="pute-leaves-l2-stale",
         race="-",
         file=DIR,
