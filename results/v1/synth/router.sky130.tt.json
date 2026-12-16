@@ -23,7 +23,7 @@
   "worst_stage_fanout": 8,
   "yosys_seconds": 107.2,
   "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
-  "outdir": "/home/user/coherent_noc/syn/out/router.sky130.tt",
+  "outdir": "syn/out/router.sky130.tt",
   "tried": [
     {
       "target_ps": 2500.0,

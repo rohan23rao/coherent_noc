@@ -23,7 +23,7 @@
   "worst_stage_fanout": 9,
   "yosys_seconds": 36.0,
   "liberty": "asap7_rvt_tt.lib",
-  "outdir": "/home/user/coherent_noc/syn/out/tile_nic.asap7.tt",
+  "outdir": "syn/out/tile_nic.asap7.tt",
   "tried": [
     {
       "target_ps": 250.0,

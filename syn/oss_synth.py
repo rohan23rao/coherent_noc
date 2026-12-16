@@ -5,10 +5,10 @@ Per block and corner, writes out/<top>.<pdk>.<corner>/summary.json with:
 
   * cell count and area in um^2, from `stat -liberty`
   * flop count, counted before technology mapping
-  * worst slack and critical path from OpenSTA (sta.tcl), if `sta` is on PATH
+  * minimum period and critical path from OpenSTA (sta.tcl), if `sta` is on PATH
 
-Timing is pre-layout: no wire capacitance, ideal clock, and nets driven by a
-register are not buffered.
+Timing is pre-layout: no wire capacitance and an ideal clock. High-fanout
+nets are buffered before timing (fanout_buffer.py).
 
 Usage:
   oss_synth.py --top router --pdk asap7 --corner tt --period 500
@@ -430,8 +430,10 @@ def main():
     res = (best_of(args, lib, design) if args.targets
            else one_run(args, lib, design, args.period))
 
+    # the summary is copied into results/, so keep machine paths out of it
+    summary = dict(res, outdir=os.path.relpath(res["outdir"], ROOT))
     with open(os.path.join(res["outdir"], "summary.json"), "w") as f:
-        json.dump(res, f, indent=2)
+        json.dump(summary, f, indent=2)
 
     fmax = res["fmax_mhz"]
     print(f"{args.top:11s} {args.pdk}/{args.corner}  "
