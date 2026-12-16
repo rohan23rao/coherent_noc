@@ -40,6 +40,10 @@
 // The array state stays transient until retirement, which installs the stable
 // state and answers the core. A load arriving between the data and the install
 // stalls instead of reading the line under a state that is not final yet.
+//
+// Tag and state are flops, but no lookup reads the array in the cycle it
+// decides. Each of the three lookups reads its set a cycle ahead into a row
+// register, and every write to the array is also bypassed into the rows.
 
 module l1_cache
   import coh_pkg::*;
@@ -100,6 +104,45 @@ module l1_cache
   l1_state_e           state_q [L1_SETS][L1_WAYS];
   logic [L1_TAG_W-1:0] tag_q   [L1_SETS][L1_WAYS];
   logic                plru_q  [L1_SETS];
+
+  // Row registers. Each of the three lookups (core pipeline, forward,
+  // response) knows a cycle ahead which set it will need, so the set's tags
+  // and states are read then and the lookup compares against flops. The
+  // 64-to-1 read is out of the cycle that also has to decide and write.
+  //
+  // A row is loaded with the array as it will be after this cycle's writes:
+  // every writer below is also a bypass into the rows. a_row_current checks
+  // that a row in use equals the array.
+  localparam int unsigned ROWS    = 3;
+  localparam int unsigned ROW_S1  = 0;
+  localparam int unsigned ROW_VN1 = 1;
+  localparam int unsigned ROW_VN2 = 2;
+
+  logic [L1_IDX_W-1:0] row_set     [ROWS];             // set the row holds next cycle
+  l1_state_e           row_state_d [ROWS][L1_WAYS];
+  l1_state_e           row_state_q [ROWS][L1_WAYS];
+  logic [L1_TAG_W-1:0] row_tag_d   [ROWS][L1_WAYS];
+  logic [L1_TAG_W-1:0] row_tag_q   [ROWS][L1_WAYS];
+  logic                row_plru_d  [ROWS];
+  logic                row_plru_q  [ROWS];
+
+  // The writers of tag, state and replacement bit, in the order they are
+  // applied: a later port wins.
+  localparam int unsigned WR_PORTS  = 6;
+  localparam int unsigned WR_VN1    = 0;   // forward changes a line's state
+  localparam int unsigned WR_VN2    = 1;   // response advances a transient state
+  localparam int unsigned WR_RETIRE = 2;   // finished miss: stable state and tag
+  localparam int unsigned WR_HIT    = 3;   // core hit
+  localparam int unsigned WR_EVICT  = 4;   // victim leaves the array
+  localparam int unsigned WR_ALLOC  = 5;   // miss or upgrade claims its way
+
+  logic                wr_en      [WR_PORTS];
+  logic [L1_IDX_W-1:0] wr_set     [WR_PORTS];
+  logic [L1_WAY_W-1:0] wr_way     [WR_PORTS];
+  l1_state_e           wr_state   [WR_PORTS];
+  logic                wr_tag_en  [WR_PORTS];
+  logic [L1_TAG_W-1:0] wr_tag     [WR_PORTS];
+  logic                wr_plru_en [WR_PORTS];
 
   logic [L1_IDX_W-1:0] data_addr;
   logic                data_en   [L1_WAYS];
@@ -295,7 +338,7 @@ module l1_cache
   always_comb begin
     vn2_way_mask = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
-      vn2_way_mask[w] = (state_q[vn2_set][w] != L1_I) && (tag_q[vn2_set][w] == vn2_tag);
+      vn2_way_mask[w] = (row_state_q[ROW_VN2][w] != L1_I) && (row_tag_q[ROW_VN2][w] == vn2_tag);
     end
     vn2_way = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -304,7 +347,7 @@ module l1_cache
   end
 
   l1_coh_fsm u_vn2_fsm (
-    .state_i (state_q[vn2_set][vn2_way]),
+    .state_i (row_state_q[ROW_VN2][vn2_way]),
     .event_i (vn2_event),
     .next_state_o (vn2_next),
     .action_o (vn2_act)
@@ -374,7 +417,7 @@ module l1_cache
   always_comb begin
     vn1_hit_way = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
-      vn1_hit_way[w] = (state_q[vn1_set][w] != L1_I) && (tag_q[vn1_set][w] == vn1_tag);
+      vn1_hit_way[w] = (row_state_q[ROW_VN1][w] != L1_I) && (row_tag_q[ROW_VN1][w] == vn1_tag);
     end
     vn1_way = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -400,7 +443,7 @@ module l1_cache
   // is allocated, so a line is either resident (array) or being evicted (MSHR).
   assign vn1_in_mshr = |vn1_match;
   assign vn1_state = vn1_in_mshr ? mshr[vn1_idx].state
-                   : vn1_in_array ? state_q[vn1_set][vn1_way]
+                   : vn1_in_array ? row_state_q[ROW_VN1][vn1_way]
                    : L1_I;
 
   always_comb begin
@@ -569,7 +612,7 @@ module l1_cache
   always_comb begin
     s1_hit_way = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
-      s1_hit_way[w] = (state_q[s1_set][w] != L1_I) && (tag_q[s1_set][w] == s1_tag);
+      s1_hit_way[w] = (row_state_q[ROW_S1][w] != L1_I) && (row_tag_q[ROW_S1][w] == s1_tag);
     end
     s1_hit_idx = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -579,7 +622,7 @@ module l1_cache
   assign s1_hit   = |s1_hit_way;
   // the array holds transient states too, so this is the line's state whether
   // it is stable, filling or upgrading
-  assign s1_state = s1_hit ? state_q[s1_set][s1_hit_idx] : L1_I;
+  assign s1_state = s1_hit ? row_state_q[ROW_S1][s1_hit_idx] : L1_I;
 
   l1_coh_fsm u_s1_fsm (
     .state_i (s1_state), .event_i (s1_event),
@@ -597,10 +640,10 @@ module l1_cache
   end
 
   always_comb begin
-    s1_victim    = L1_WAY_W'(plru_q[s1_set]);
+    s1_victim    = L1_WAY_W'(row_plru_q[ROW_S1]);
     s1_victim_ok = 1'b0;
-    if (!set_reserved[L1_WAY_W'(plru_q[s1_set])]) begin
-      s1_victim    = L1_WAY_W'(plru_q[s1_set]);
+    if (!set_reserved[L1_WAY_W'(row_plru_q[ROW_S1])]) begin
+      s1_victim    = L1_WAY_W'(row_plru_q[ROW_S1]);
       s1_victim_ok = 1'b1;
     end else begin
       for (int unsigned w = L1_WAYS; w > 0; w--) begin
@@ -639,7 +682,7 @@ module l1_cache
   l1_event_e    victim_event;
   l1_state_e    victim_next;
   l1_action_t   victim_act;
-  assign victim_state = state_q[s1_set][s1_victim];
+  assign victim_state = row_state_q[ROW_S1][s1_victim];
   assign victim_event = EV_EVICT;
 
   l1_coh_fsm u_victim_fsm (
@@ -662,14 +705,14 @@ module l1_cache
     victim_busy_match = '0;
     for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
       victim_busy_match[i] = mshr[i].valid &&
-        (mshr[i].addr == l1_line_addr(tag_q[s1_set][s1_victim], s1_set));
+        (mshr[i].addr == l1_line_addr(row_tag_q[ROW_S1][s1_victim], s1_set));
     end
     victim_busy = |victim_busy_match;
   end
 
   logic needs_evict;
   assign needs_evict = !s1_hit && s1_victim_ok &&
-                       (state_q[s1_set][s1_victim] != L1_I);
+                       (row_state_q[ROW_S1][s1_victim] != L1_I);
 
   // The VN1 path owns the line it is working on; S1 must keep off it. Both read
   // a line's state combinationally and write it at the same edge, and S1's
@@ -752,7 +795,7 @@ module l1_cache
     mshr_alloc_is_evict = s1_evict;
     mshr_alloc_has_wb   = s1_evict && victim_has_line;
     if (s1_evict) begin
-      mshr_alloc_addr  = l1_line_addr(tag_q[s1_set][s1_victim], s1_set);
+      mshr_alloc_addr  = l1_line_addr(row_tag_q[ROW_S1][s1_victim], s1_set);
       mshr_alloc_state = victim_next;
       mshr_alloc_way   = s1_victim;
     end else begin
@@ -776,7 +819,7 @@ module l1_cache
     vn0_msg_new.src       = tile_id_i;
     vn0_msg_new.requester = tile_id_i;
     if (s1_evict) begin
-      vn0_msg_new.addr = l1_line_addr(tag_q[s1_set][s1_victim], s1_set);
+      vn0_msg_new.addr = l1_line_addr(row_tag_q[ROW_S1][s1_victim], s1_set);
       vn0_msg_new.dst  = home_of(vn0_msg_new.addr);
       if (victim_act.send_putm)      vn0_msg_new.msg_type = MSG_PUTM;
       else if (victim_act.send_pute) vn0_msg_new.msg_type = MSG_PUTE;
@@ -953,6 +996,86 @@ module l1_cache
   assign mshr_free_valid = retire_now;
   assign mshr_free_idx   = retire_idx;
 
+  // ---- array write ports ----
+  always_comb begin
+    for (int unsigned k = 0; k < WR_PORTS; k++) begin
+      wr_en[k]      = 1'b0;
+      wr_set[k]     = s1_set;
+      wr_way[k]     = '0;
+      wr_state[k]   = L1_I;
+      wr_tag_en[k]  = 1'b0;
+      wr_tag[k]     = s1_tag;
+      wr_plru_en[k] = 1'b0;
+    end
+
+    // the state changes when the forward is accepted, so a second forward
+    // for the same line sees the new state
+    wr_en[WR_VN1]    = vn1_take && !vn1_in_mshr && vn1_in_array;
+    wr_set[WR_VN1]   = vn1_set;
+    wr_way[WR_VN1]   = vn1_way;
+    wr_state[WR_VN1] = vn1_next;
+
+    wr_en[WR_VN2]    = vn2_take && vn2_hit && !vn2_complete;
+    wr_set[WR_VN2]   = vn2_set;
+    wr_way[WR_VN2]   = vn2_way;
+    wr_state[WR_VN2] = vn2_state_eff;
+
+    wr_en[WR_RETIRE]      = retire_now && !mshr[retire_idx].is_evict;
+    wr_set[WR_RETIRE]     = fill_set;
+    wr_way[WR_RETIRE]     = fill_way;
+    wr_state[WR_RETIRE]   = mshr[retire_idx].state;
+    wr_tag_en[WR_RETIRE]  = 1'b1;
+    wr_tag[WR_RETIRE]     = line_l1_tag(mshr[retire_idx].addr);
+    wr_plru_en[WR_RETIRE] = 1'b1;
+
+    wr_en[WR_HIT]      = s1_resp;
+    wr_way[WR_HIT]     = s1_hit_idx;
+    wr_state[WR_HIT]   = s1_next;
+    wr_plru_en[WR_HIT] = 1'b1;
+
+    // the victim leaves the array when its Put is issued; its transient
+    // state moves to the eviction MSHR
+    wr_en[WR_EVICT]      = s1_evict;
+    wr_way[WR_EVICT]     = s1_victim;
+    wr_state[WR_EVICT]   = L1_I;
+    wr_plru_en[WR_EVICT] = 1'b1;
+
+    // An upgrade keeps its line resident and readable and only changes the
+    // state. A miss claims its way now with the transient state, so a
+    // forward for the line finds it while the fill is in flight.
+    wr_en[WR_ALLOC]      = s1_alloc;
+    wr_way[WR_ALLOC]     = s1_is_upgrade ? s1_hit_idx : s1_victim;
+    wr_state[WR_ALLOC]   = s1_next;
+    wr_tag_en[WR_ALLOC]  = !s1_is_upgrade;
+    wr_plru_en[WR_ALLOC] = 1'b1;
+  end
+
+  // ---- row registers: next value ----
+  // The set each lookup uses next cycle is known from flops and the inputs:
+  // the S0 read address, the forward held in or entering its input register,
+  // the response entering its register.
+  always_comb begin
+    row_set[ROW_S1]  = addr_l1_index(s0_addr);
+    row_set[ROW_VN1] = vn1_buf_valid_q ? vn1_set : line_l1_index(vn1_msg_i.addr);
+    row_set[ROW_VN2] = line_l1_index(vn2_msg_i.addr);
+
+    for (int unsigned r = 0; r < ROWS; r++) begin
+      for (int unsigned w = 0; w < L1_WAYS; w++) begin
+        row_state_d[r][w] = state_q[row_set[r]][w];
+        row_tag_d[r][w]   = tag_q[row_set[r]][w];
+      end
+      row_plru_d[r] = plru_q[row_set[r]];
+
+      for (int unsigned k = 0; k < WR_PORTS; k++) begin
+        if (wr_en[k] && (wr_set[k] == row_set[r])) begin
+          row_state_d[r][wr_way[k]] = wr_state[k];
+          if (wr_tag_en[k])  row_tag_d[r][wr_way[k]] = wr_tag[k];
+          if (wr_plru_en[k]) row_plru_d[r] = ~wr_way[k][0];
+        end
+      end
+    end
+  end
+
   // ---- Sequential ----
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -972,6 +1095,13 @@ module l1_cache
       core_resp_valid_o <= 1'b0; core_resp_tag_o <= '0; core_resp_rdata_o <= '0;
       wb_valid_q <= '0;
       for (int unsigned i = 0; i < WB_ENTRIES; i++) wb_line_q[i] <= '0;
+      for (int unsigned r = 0; r < ROWS; r++) begin
+        row_plru_q[r] <= 1'b0;
+        for (int unsigned w = 0; w < L1_WAYS; w++) begin
+          row_state_q[r][w] <= L1_I;
+          row_tag_q[r][w]   <= '0;
+        end
+      end
       for (int unsigned s = 0; s < L1_SETS; s++) begin
         plru_q[s] <= 1'b0;
         for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -1012,11 +1142,6 @@ module l1_cache
             vn1_send_req_q <= vn1_act.send_data_req;
             vn1_send_dir_q <= vn1_act.send_data_dir;
             vn1_send_ack_q <= vn1_act.send_inv_ack;
-            // state updates on acceptance, so a second forward for the same
-            // line sees the new state
-            if (!vn1_in_mshr && vn1_in_array) begin
-              state_q[vn1_set][vn1_way] <= vn1_next;
-            end
             if (vn1_needs_line && vn1_in_mshr) begin
               vn1_line_q <= wb_line_q[mshr[vn1_idx].wb_idx];
               vn1_fsm_q  <= V1_SEND;
@@ -1059,17 +1184,9 @@ module l1_cache
         end
       endcase
 
-      // ---- VN2: advance the array's transient state ----
-      if (vn2_take && vn2_hit && !vn2_complete) begin
-        state_q[vn2_set][vn2_way] <= vn2_state_eff;
-      end
-
       // ---- Retire ----
       if (retire_now) begin
         if (!mshr[retire_idx].is_evict) begin
-          state_q[fill_set][fill_way] <= mshr[retire_idx].state;
-          tag_q[fill_set][fill_way]   <= line_l1_tag(mshr[retire_idx].addr);
-          plru_q[fill_set]            <= ~fill_way[0];
           core_resp_valid_o           <= 1'b1;
           core_resp_tag_o             <= mshr[retire_idx].core_tag;
           core_resp_rdata_o           <= mshr[retire_idx].wdata;
@@ -1088,11 +1205,9 @@ module l1_cache
 
       // ---- S1 ----
       if (s1_resp) begin
-        plru_q[s1_set]    <= ~s1_hit_idx[0];
         core_resp_valid_o <= 1'b1;
         core_resp_tag_o   <= s1_tag_q;
         core_resp_rdata_o <= s1_rword;
-        state_q[s1_set][s1_hit_idx] <= s1_next;
         if (s1_op_q == OP_ST) begin
           s2_wr_q    <= 1'b1;
           s2_set_q   <= s1_set;
@@ -1101,13 +1216,6 @@ module l1_cache
           s2_wdata_q <= s1_wdata_q;
           s2_be_q    <= s1_be_q;
         end
-      end
-
-      if (s1_evict) begin
-        // the victim leaves the array when its Put is issued; its transient
-        // state moves to the eviction MSHR
-        state_q[s1_set][s1_victim] <= L1_I;
-        plru_q[s1_set]             <= ~s1_victim[0];
       end
 
       // ---- Writeback buffer ----
@@ -1122,18 +1230,21 @@ module l1_cache
         end
       end
 
-      if (s1_alloc) begin
-        if (s1_is_upgrade) begin
-          // line stays resident and readable; only its state changes
-          state_q[s1_set][s1_hit_idx] <= s1_next;
-          plru_q[s1_set]              <= ~s1_hit_idx[0];
-        end else begin
-          // claim the way now with the transient state, so a forward for this
-          // line finds it while the fill is in flight
-          tag_q[s1_set][s1_victim]   <= s1_tag;
-          state_q[s1_set][s1_victim] <= s1_next;
-          plru_q[s1_set]             <= ~s1_victim[0];
+      // ---- tag, state and replacement bit: the write ports, in order ----
+      for (int unsigned k = 0; k < WR_PORTS; k++) begin
+        if (wr_en[k]) begin
+          state_q[wr_set[k]][wr_way[k]] <= wr_state[k];
+          if (wr_tag_en[k])  tag_q[wr_set[k]][wr_way[k]] <= wr_tag[k];
+          if (wr_plru_en[k]) plru_q[wr_set[k]]           <= ~wr_way[k][0];
         end
+      end
+
+      for (int unsigned r = 0; r < ROWS; r++) begin
+        for (int unsigned w = 0; w < L1_WAYS; w++) begin
+          row_state_q[r][w] <= row_state_d[r][w];
+          row_tag_q[r][w]   <= row_tag_d[r][w];
+        end
+        row_plru_q[r] <= row_plru_d[r];
       end
 
       // ---- request registers ----
@@ -1185,6 +1296,36 @@ module l1_cache
   a_nx_behind_head : assert property (@(posedge clk) disable iff (!rst_n)
     nx_valid_q |-> head_valid_q)
     else $error("l1_cache: tile %0d request queued behind an empty head", tile_id_i);
+
+  // a row register in use holds what the array holds for that set
+  logic [ROWS-1:0] row_ok;
+  always_comb begin
+    logic [L1_IDX_W-1:0] used_set [ROWS];
+    used_set[ROW_S1]  = s1_set;
+    used_set[ROW_VN1] = vn1_set;
+    used_set[ROW_VN2] = vn2_set;
+    for (int unsigned r = 0; r < ROWS; r++) begin
+      row_ok[r] = (row_plru_q[r] == plru_q[used_set[r]]);
+      for (int unsigned w = 0; w < L1_WAYS; w++) begin
+        if ((row_state_q[r][w] != state_q[used_set[r]][w]) ||
+            (row_tag_q[r][w] != tag_q[used_set[r]][w])) begin
+          row_ok[r] = 1'b0;
+        end
+      end
+    end
+  end
+
+  a_s1_row_current : assert property (@(posedge clk) disable iff (!rst_n)
+    s1_valid_q |-> row_ok[ROW_S1])
+    else $error("l1_cache: tile %0d core row register differs from the array at set %0d", tile_id_i, s1_set);
+
+  a_vn1_row_current : assert property (@(posedge clk) disable iff (!rst_n)
+    vn1_buf_valid_q |-> row_ok[ROW_VN1])
+    else $error("l1_cache: tile %0d forward row register differs from the array at set %0d", tile_id_i, vn1_set);
+
+  a_vn2_row_current : assert property (@(posedge clk) disable iff (!rst_n)
+    vn2_valid_q |-> row_ok[ROW_VN2])
+    else $error("l1_cache: tile %0d response row register differs from the array at set %0d", tile_id_i, vn2_set);
 
   a_one_hit_way : assert property (@(posedge clk) disable iff (!rst_n)
     s1_valid_q |-> $onehot0(s1_hit_way))
