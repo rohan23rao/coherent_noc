@@ -105,7 +105,7 @@ def dump(dut, cycle: int, who: list) -> str:
             f" line={(u(l1.vn1_buf_q) >> (w - 32)) & ((1 << LINE_ADDR_W) - 1):#x}"
             f" st={STATE_NAMES[u(l1.vn1_state)]} ev={u(l1.vn1_event)}"
             f" fsm={u(l1.vn1_fsm_q)}]"
-            f" vn2[v{u(l1.vn2_valid_i)}]")
+            f" vn2[v{u(l1.vn2_valid_q)}]")
     for t in range(NUM_TILES):
         n = nic_of(dut, t)
         held = []
@@ -186,8 +186,8 @@ class Tracer:
             if u(l1.vn1_take):
                 self._push(f"{cyc} t{t} took {self._fmt(u(l1.vn1_buf_q))} "
                            f"in {STATE_NAMES[u(l1.vn1_state)]}")
-            if u(l1.vn2_valid_i):
-                self._push(f"{cyc} t{t} got  {self._fmt(u(l1.vn2_msg_i))}")
+            if u(l1.vn2_valid_q):
+                self._push(f"{cyc} t{t} got  {self._fmt(u(l1.vn2_msg_q))}")
             d = self.dirs[t]
             if u(d.vn1_valid_o) and u(d.vn1_ready_i):
                 self._push(f"{cyc} b{t} sent {self._fmt(u(d.vn1_msg_o))}")

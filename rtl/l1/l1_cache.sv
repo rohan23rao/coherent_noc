@@ -226,6 +226,11 @@ module l1_cache
   endfunction
 
   // ---- VN2 in: the sink. Always accepted; owns the MSHR update port ----
+  // A response is registered on the way in and handled the cycle after, so the
+  // MSHR lookup and the state update start from flops, not from the network
+  // interface. Nothing can make it wait, so the register is never full.
+  logic                  vn2_valid_q;
+  coh_msg_t              vn2_msg_q;
   logic                  vn2_hit;
   logic [MSHR_IDX_W-1:0] vn2_idx;
   l1_event_e             vn2_event;
@@ -233,14 +238,14 @@ module l1_cache
   l1_action_t            vn2_act;
   logic                  vn2_take;
 
-  assign vn2_take = vn2_valid_i;
+  assign vn2_take = vn2_valid_q;
   assign vn2_ready_o = 1'b1;   // VN2 is a sink
 
   always_comb begin
     vn2_event = EV_INV_ACK;
-    unique case (vn2_msg_i.msg_type)
+    unique case (vn2_msg_q.msg_type)
       MSG_DATA_E:     vn2_event = EV_DATA_E_DIR;
-      MSG_DATA_DIR:   vn2_event = (vn2_msg_i.ack_count == '0) ? EV_DATA_DIR_A0
+      MSG_DATA_DIR:   vn2_event = (vn2_msg_q.ack_count == '0) ? EV_DATA_DIR_A0
                                                               : EV_DATA_DIR_AGT0;
       MSG_DATA_OWNER: vn2_event = EV_DATA_OWNER;
       MSG_INV_ACK:    vn2_event = EV_INV_ACK;
@@ -249,8 +254,8 @@ module l1_cache
         // guarded on valid: the idle bus is all zeros and message type 0 is a
         // legal VN0 encoding
 `ifndef SYNTHESIS
-        if (vn2_valid_i) begin
-          $error("l1_cache: tile %0d got VN2 message type %0d", tile_id_i, vn2_msg_i.msg_type);
+        if (vn2_valid_q) begin
+          $error("l1_cache: tile %0d got VN2 message type %0d", tile_id_i, vn2_msg_q.msg_type);
         end
 `endif
       end
@@ -263,7 +268,7 @@ module l1_cache
   always_comb begin
     vn2_match = '0;
     for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
-      vn2_match[i] = mshr[i].valid && (mshr[i].addr == vn2_msg_i.addr);
+      vn2_match[i] = mshr[i].valid && (mshr[i].addr == vn2_msg_q.addr);
     end
   end
   assign vn2_hit = |vn2_match;
@@ -279,8 +284,8 @@ module l1_cache
   logic [L1_TAG_W-1:0] vn2_tag;
   logic [L1_WAYS-1:0]  vn2_way_mask;
   logic [L1_WAY_W-1:0] vn2_way;
-  assign vn2_set = line_l1_index(vn2_msg_i.addr);
-  assign vn2_tag = line_l1_tag(vn2_msg_i.addr);
+  assign vn2_set = line_l1_index(vn2_msg_q.addr);
+  assign vn2_tag = line_l1_tag(vn2_msg_q.addr);
   always_comb begin
     vn2_way_mask = '0;
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -312,7 +317,7 @@ module l1_cache
   always_comb begin
     vn2_ack_next = vn2_hit ? mshr[vn2_idx].ack_cnt : '0;
     if (vn2_act.ack_add) begin
-      vn2_ack_next = vn2_ack_next + ACK_CNT_W'(vn2_msg_i.ack_count);
+      vn2_ack_next = vn2_ack_next + ACK_CNT_W'(vn2_msg_q.ack_count);
     end
     if (vn2_act.ack_dec) begin
       vn2_ack_next = vn2_ack_next - ACK_CNT_W'(1);
@@ -865,7 +870,7 @@ module l1_cache
   // MSHR's wdata field, which a store only needs for these same bytes.
   logic [WORD_W-1:0] vn2_word;
   always_comb begin
-    vn2_word = vn2_msg_i.data[mshr[vn2_idx].word_sel * WORD_W +: WORD_W];
+    vn2_word = vn2_msg_q.data[mshr[vn2_idx].word_sel * WORD_W +: WORD_W];
     if (mshr[vn2_idx].op == OP_ST) begin
       for (int unsigned b = 0; b < BE_W; b++) begin
         if (mshr[vn2_idx].be[b]) vn2_word[b * 8 +: 8] = mshr[vn2_idx].wdata[b * 8 +: 8];
@@ -926,7 +931,7 @@ module l1_cache
       mshr_upd_word      = vn2_word;
       mshr_upd_ack_dec   = vn2_act.ack_dec;
       mshr_upd_ack_add   = vn2_act.ack_add;
-      mshr_upd_ack_val   = ACK_CNT_W'(vn2_msg_i.ack_count);
+      mshr_upd_ack_val   = ACK_CNT_W'(vn2_msg_q.ack_count);
     end else if (vn1_take && vn1_in_mshr) begin
       // only an eviction keeps its state in the MSHR
       mshr_upd_valid     = 1'b1;
@@ -949,6 +954,7 @@ module l1_cache
       nx_valid_q <= 1'b0; nx_addr_q <= '0; nx_op_q <= OP_LD;
       nx_wdata_q <= '0; nx_be_q <= '0; nx_tag_q <= '0;
       vn1_buf_valid_q <= 1'b0; vn1_buf_q <= '0;
+      vn2_valid_q <= 1'b0; vn2_msg_q <= '0;
       s2_wr_q <= 1'b0; s2_set_q <= '0; s2_way_q <= '0;
       s2_word_q <= '0; s2_wdata_q <= '0; s2_be_q <= '0;
       fb_valid_q <= 1'b0; fb_set_q <= '0; fb_way_q <= '0; fb_line_q <= '0;
@@ -977,12 +983,16 @@ module l1_cache
         vn1_buf_valid_q <= 1'b0;
       end
 
+      // ---- VN2 input register ----
+      vn2_valid_q <= vn2_valid_i;
+      if (vn2_valid_i) vn2_msg_q <= vn2_msg_i;
+
       // ---- Fill buffer: loaded by arriving data, drained the cycle after ----
       fb_valid_q <= vn2_take && vn2_hit && vn2_act.fill_data;
       if (vn2_take && vn2_hit && vn2_act.fill_data) begin
         fb_set_q  <= vn2_set;
         fb_way_q  <= mshr[vn2_idx].victim_way;
-        fb_line_q <= vn2_msg_i.data;
+        fb_line_q <= vn2_msg_q.data;
       end
 
       // ---- VN1 forward FSM ----
@@ -1182,7 +1192,7 @@ module l1_cache
 
   a_vn2_always_lands : assert property (@(posedge clk) disable iff (!rst_n)
     vn2_take |-> vn2_hit)
-    else $error("l1_cache: tile %0d VN2 response for line %0h with no MSHR", tile_id_i, vn2_msg_i.addr);
+    else $error("l1_cache: tile %0d VN2 response for line %0h with no MSHR", tile_id_i, vn2_msg_q.addr);
 
   // $signed is required: a member read from a packed struct does not reliably
   // keep its signedness, and an unsigned compare sees -1 as 15 and fires on the
