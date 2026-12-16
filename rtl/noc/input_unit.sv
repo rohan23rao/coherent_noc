@@ -1,7 +1,7 @@
 // One router input port: VCS_PER_PORT virtual channels, each a VC_DEPTH-flit
 // buffer, plus the per-VC state used by switch allocation.
 //
-// sa_req_o, sa_head_o, vc_out_port_o and sa_flit_o are combinational: the
+// sa_req_o, sa_head_o, vc_route_o and sa_flit_o are combinational: the
 // allocator is in the same stage and the router registers the result at the
 // crossbar output. The credit return is registered.
 //
@@ -34,7 +34,8 @@ module input_unit
   // switch allocation; at most one VC per input port wins per cycle
   output logic [VCS_PER_PORT-1:0]                 sa_req_o,
   output logic [VCS_PER_PORT-1:0]                 sa_head_o,
-  output logic [VCS_PER_PORT-1:0][PORT_W-1:0]     vc_out_port_o,
+  // routed output port of each VC, one-hot
+  output logic [VCS_PER_PORT-1:0][NUM_PORTS-1:0]  vc_route_o,
   input  logic [VCS_PER_PORT-1:0]                 sa_grant_i,
   output flit_t                                   sa_flit_o
 );
@@ -85,9 +86,18 @@ module input_unit
     .out_port_o (rc_port)
   );
 
+  // latched one-hot, so the allocator selects by route without a decoder
+  logic [NUM_PORTS-1:0] rc_route;
+
+  always_comb begin
+    for (int unsigned o = 0; o < NUM_PORTS; o++) begin
+      rc_route[o] = (PORT_W'(rc_port) == PORT_W'(o));
+    end
+  end
+
   // ---- per-VC state ----
   vc_state_e                  vc_state_q   [VCS_PER_PORT];
-  logic [PORT_W-1:0]          vc_out_port_q[VCS_PER_PORT];
+  logic [NUM_PORTS-1:0]       vc_route_q   [VCS_PER_PORT];
 
   logic [VCS_PER_PORT-1:0]    head_write;
   logic [VCS_PER_PORT-1:0]    pop;
@@ -103,7 +113,7 @@ module input_unit
       // head not sent yet; taken from the state so the allocator does not
       // wait for the buffer read mux
       sa_head_o[v]  = (vc_state_q[v] == VC_ROUTED);
-      vc_out_port_o[v] = vc_out_port_q[v];
+      vc_route_o[v]    = vc_route_q[v];
       buf_rd_ready[v]  = pop[v];
     end
   end
@@ -111,15 +121,15 @@ module input_unit
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-        vc_state_q[v]    <= VC_IDLE;
-        vc_out_port_q[v] <= '0;
+        vc_state_q[v] <= VC_IDLE;
+        vc_route_q[v] <= '0;
       end
     end else begin
       for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
         // head written: latch the route
         if (head_write[v]) begin
-          vc_state_q[v]    <= VC_ROUTED;
-          vc_out_port_q[v] <= PORT_W'(rc_port);
+          vc_state_q[v] <= VC_ROUTED;
+          vc_route_q[v] <= rc_route;
         end
 
         // switch grant: a flit departs. A single-flit packet goes from
@@ -136,14 +146,17 @@ module input_unit
   end
 
   // ---- selected flit (combinational, feeds the crossbar) ----
+  // sa_grant_i is one-hot or zero, so this is an AND-OR, not a priority chain
+  logic [FLIT_W-1:0] sa_flit_bits;
+
   always_comb begin
-    sa_flit_o = '0;
+    sa_flit_bits = '0;
     for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-      if (sa_grant_i[v]) begin
-        sa_flit_o = buf_rd_flit[v];
-      end
+      sa_flit_bits |= FLIT_W'(buf_rd_flit[v]) & {FLIT_W{sa_grant_i[v]}};
     end
   end
+
+  assign sa_flit_o = flit_t'(sa_flit_bits);
 
   // ---- credit return (registered) ----
   // Crosses the link to the upstream router, so it is registered to keep the

@@ -40,7 +40,7 @@ module router
   // ---- input units ----
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_req;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_head;
-  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0][PORT_W-1:0]  vc_out_port;
+  logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] vc_route;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_grant;
   flit_t [NUM_PORTS-1:0]                                sa_flit;
 
@@ -58,7 +58,7 @@ module router
       .credit_tail_o  (credit_tail_o[p]),
       .sa_req_o       (sa_req[p]),
       .sa_head_o      (sa_head[p]),
-      .vc_out_port_o  (vc_out_port[p]),
+      .vc_route_o     (vc_route[p]),
       .sa_grant_i     (sa_grant[p]),
       .sa_flit_o      (sa_flit[p])
     );
@@ -105,35 +105,25 @@ module router
   end
 
   // ---- switch allocation (SA) ----
-  logic [NUM_PORTS-1:0]             xbar_valid;
-  logic [NUM_PORTS-1:0][PORT_W-1:0] xbar_sel;
+  // A departing flit spends the credit of its output VC, and a head marks
+  // that VC busy.
+  logic [NUM_PORTS-1:0]                xbar_valid;
+  logic [NUM_PORTS-1:0][NUM_PORTS-1:0] xbar_sel;
 
   switch_allocator u_sw_alloc (
     .clk           (clk),
     .rst_n         (rst_n),
     .req_i         (sa_req),
     .head_i        (sa_head),
-    .out_port_i    (vc_out_port),
+    .route_i       (vc_route),
     .out_vc_busy_i (out_vc_busy_q),
     .has_credit_i  (has_credit),
     .grant_o       (sa_grant),
+    .send_o        (credit_send),
+    .claim_o       (out_vc_claim),
     .xbar_valid_o  (xbar_valid),
     .xbar_sel_o    (xbar_sel)
   );
-
-  // ---- departures per output VC ----
-  // A flit from input VC v leaves on output VC v: it spends that VC's credit,
-  // and a head marks it busy.
-  always_comb begin
-    credit_send  = '0;
-    out_vc_claim = '0;
-    for (int unsigned o = 0; o < NUM_PORTS; o++) begin
-      if (xbar_valid[o]) begin
-        credit_send[o]  = sa_grant[xbar_sel[o]];
-        out_vc_claim[o] = sa_grant[xbar_sel[o]] & sa_head[xbar_sel[o]];
-      end
-    end
-  end
 
   // ---- crossbar and registered outputs (ST) ----
   logic  [NUM_PORTS-1:0] xbar_out_valid;
@@ -141,7 +131,7 @@ module router
 
   crossbar u_crossbar (
     .sel_valid_i (xbar_valid),
-    .sel_port_i  (xbar_sel),
+    .sel_i       (xbar_sel),
     .in_flit_i   (sa_flit),
     .out_valid_o (xbar_out_valid),
     .out_flit_o  (xbar_out_flit)
@@ -158,8 +148,9 @@ module router
   end
 
 `ifndef SYNTHESIS
-  // input port whose packet holds each output VC; only the checks below read it
-  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][PORT_W-1:0] out_vc_owner_q;
+  // input port whose packet holds each output VC, one-hot; only the checks
+  // below read it
+  logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] out_vc_owner_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -203,7 +194,7 @@ module router
 
       a_body_from_owner : assert property (@(posedge clk) disable iff (!rst_n)
         (credit_send[o][v] && !out_vc_claim[o][v]) |-> (xbar_sel[o] == out_vc_owner_q[o][v]))
-        else $error("router: output port %0d VC %0d is held by input %0d but input %0d sent a body flit on it", o, v, out_vc_owner_q[o][v], xbar_sel[o]);
+        else $error("router: output port %0d VC %0d is held by input %b but input %b sent a body flit on it", o, v, out_vc_owner_q[o][v], xbar_sel[o]);
     end
   end
 `endif
