@@ -28,9 +28,8 @@ module mshr_file
   input  logic [CORE_TAG_W-1:0]         alloc_tag_i,
   input  logic [L1_WAY_W-1:0]           alloc_way_i,
   input  logic                          alloc_is_evict_i,
-  // victim's dirty line, held in the entry's data field until the writeback
-  // completes
-  input  logic [LINE_W-1:0]             alloc_wb_data_i,
+  input  logic                          alloc_has_wb_i,
+  input  logic [WB_IDX_W-1:0]           alloc_wb_idx_i,
   output logic [MSHR_IDX_W-1:0]         alloc_idx_o,
 
   // ---- CAM lookup ----
@@ -128,7 +127,6 @@ module mshr_file
           mshr_q[i].addr       <= alloc_addr_i;
           mshr_q[i].state      <= alloc_state_i;
           mshr_q[i].ack_cnt    <= '0;
-          mshr_q[i].data       <= alloc_wb_data_i;
           mshr_q[i].data_valid <= 1'b0;
           mshr_q[i].op         <= alloc_op_i;
           mshr_q[i].wdata      <= alloc_wdata_i;
@@ -137,6 +135,8 @@ module mshr_file
           mshr_q[i].core_tag   <= alloc_tag_i;
           mshr_q[i].victim_way <= alloc_way_i;
           mshr_q[i].is_evict   <= alloc_is_evict_i;
+          mshr_q[i].has_wb     <= alloc_has_wb_i;
+          mshr_q[i].wb_idx     <= alloc_wb_idx_i;
           mshr_q[i].done       <= 1'b0;
         end
 

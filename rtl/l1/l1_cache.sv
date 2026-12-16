@@ -84,7 +84,8 @@ module l1_cache
 );
 
   localparam int unsigned VN2_OUT_DEPTH = 8;
-  localparam int unsigned VN0_OUT_DEPTH = 8;
+  // every queued request belongs to a live MSHR, so this never needs more
+  localparam int unsigned VN0_OUT_DEPTH = MSHR_ENTRIES;
 
   // ---- arrays: tag and state in flops, data in SRAM ----
   l1_state_e           state_q [L1_SETS][L1_WAYS];
@@ -105,19 +106,47 @@ module l1_cache
   end
 
   // ---- Output queues ----
+  // ---- writeback buffer ----
+  // Line of an evicted M or E victim, kept until the Put-Ack. The way is
+  // reused before that, so a forward for the old line is answered from here,
+  // and a PutM picks up its data from here when it leaves the request queue.
+  logic [WB_ENTRIES-1:0]  wb_valid_q;
+  logic [LINE_W-1:0]      wb_line_q [WB_ENTRIES];
+  logic                   wb_avail;
+  logic [WB_IDX_W-1:0]    wb_alloc_idx;
+
+  assign wb_avail = !(&wb_valid_q);
+  always_comb begin
+    wb_alloc_idx = '0;
+    for (int unsigned i = WB_ENTRIES; i > 0; i--) begin
+      if (!wb_valid_q[i - 1]) wb_alloc_idx = WB_IDX_W'(i - 1);
+    end
+  end
+
+  // The request queue holds headers only. Only PutM carries a line, and that
+  // line is already in the writeback buffer.
+  localparam int unsigned VN0_Q_W = COH_HDR_W + 1 + WB_IDX_W;
+
   logic                 vn0_q_wr_valid, vn0_q_wr_ready;
   coh_msg_t             vn0_q_wr_msg;
-  logic [COH_MSG_W-1:0] vn0_q_rd_data;
+  logic                 vn0_q_wr_has_data;
+  logic [VN0_Q_W-1:0]   vn0_q_rd_data;
+  logic [COH_HDR_W-1:0] vn0_q_rd_hdr;
+  logic                 vn0_q_rd_has_data;
+  logic [WB_IDX_W-1:0]  vn0_q_rd_wb;
 
-  fifo #(.WIDTH(COH_MSG_W), .DEPTH(VN0_OUT_DEPTH)) u_vn0_out (
+  fifo #(.WIDTH(VN0_Q_W), .DEPTH(VN0_OUT_DEPTH)) u_vn0_out (
     .clk (clk), .rst_n (rst_n),
     .wr_valid_i (vn0_q_wr_valid), .wr_ready_o (vn0_q_wr_ready),
-    .wr_data_i (COH_MSG_W'(vn0_q_wr_msg)),
+    .wr_data_i ({vn0_q_wr_msg[COH_MSG_W-1:LINE_W], vn0_q_wr_has_data, wb_alloc_idx}),
     .rd_valid_o (vn0_valid_o), .rd_ready_i (vn0_ready_i),
     .rd_data_o (vn0_q_rd_data),
     .count_o (), .empty_o (), .full_o ()
   );
-  assign vn0_msg_o = coh_msg_t'(vn0_q_rd_data);
+  assign {vn0_q_rd_hdr, vn0_q_rd_has_data, vn0_q_rd_wb} = vn0_q_rd_data;
+  assign vn0_msg_o = coh_msg_t'({vn0_q_rd_hdr,
+                                 vn0_q_rd_has_data ? wb_line_q[vn0_q_rd_wb]
+                                                   : LINE_W'(0)});
 
   logic                 vn2_q_wr_valid, vn2_q_wr_ready;
   coh_msg_t             vn2_q_wr_msg;
@@ -143,7 +172,7 @@ module l1_cache
   logic [WORD_SEL_W-1:0]      mshr_alloc_word;
   logic [CORE_TAG_W-1:0]      mshr_alloc_tag;
   logic [L1_WAY_W-1:0]        mshr_alloc_way;
-  logic [LINE_W-1:0]          mshr_alloc_data;
+  logic                       mshr_alloc_has_wb;
   logic                       mshr_alloc_is_evict;
 
   logic [LINE_ADDR_W-1:0]     mshr_lookup_addr;
@@ -173,7 +202,7 @@ module l1_cache
     .alloc_be_i (mshr_alloc_be), .alloc_word_sel_i (mshr_alloc_word),
     .alloc_tag_i (mshr_alloc_tag), .alloc_way_i (mshr_alloc_way),
     .alloc_is_evict_i (mshr_alloc_is_evict),
-    .alloc_wb_data_i (mshr_alloc_data),
+    .alloc_has_wb_i (mshr_alloc_has_wb), .alloc_wb_idx_i (wb_alloc_idx),
     .alloc_idx_o (),
     .lookup_addr_i (mshr_lookup_addr), .lookup_hit_o (mshr_lookup_hit),
     .lookup_idx_o (),
@@ -546,6 +575,10 @@ module l1_cache
     .next_state_o (victim_next), .action_o (victim_act)
   );
 
+  // an M or E victim may still be asked for its data by a forward
+  logic victim_has_line;
+  assign victim_has_line = victim_act.send_putm || victim_act.send_pute;
+
   logic mshr_addr_busy;
   assign mshr_lookup_addr = addr_line(s1_addr_q);
   assign mshr_addr_busy   = mshr_lookup_hit;
@@ -625,6 +658,7 @@ module l1_cache
   assign s1_evict  = s1_valid_q && s1_needs_txn && !s1_is_upgrade &&
                      s1_victim_ok && needs_evict && !victim_is_vn1_line &&
                      !s1_coh_conflict &&
+                     (!victim_has_line || wb_avail) &&
                      !victim_busy && mshr_alloc_ready && vn0_q_wr_ready;
   assign s1_alloc  = s1_valid_q && s1_needs_txn && !s1_evict &&
                      (s1_is_upgrade || (s1_victim_ok && !needs_evict)) &&
@@ -641,17 +675,16 @@ module l1_cache
   always_comb begin
     mshr_alloc_valid    = s1_evict || s1_alloc;
     mshr_alloc_is_evict = s1_evict;
+    mshr_alloc_has_wb   = s1_evict && victim_has_line;
     if (s1_evict) begin
       mshr_alloc_addr  = l1_line_addr(tag_q[s1_set][s1_victim], s1_set);
       mshr_alloc_state = victim_next;
-      mshr_alloc_data  = s1_victim_line;
       mshr_alloc_way   = s1_victim;
     end else begin
       mshr_alloc_addr  = addr_line(s1_addr_q);
       // final state to install at retirement, filled in when the transaction
       // completes; until then the array holds the transient state
       mshr_alloc_state = L1_I;
-      mshr_alloc_data  = '0;
       mshr_alloc_way   = s1_is_upgrade ? s1_hit_idx : s1_victim;
     end
     mshr_alloc_op    = s1_op_q;
@@ -670,7 +703,6 @@ module l1_cache
     if (s1_evict) begin
       vn0_msg_new.addr = l1_line_addr(tag_q[s1_set][s1_victim], s1_set);
       vn0_msg_new.dst  = home_of(vn0_msg_new.addr);
-      vn0_msg_new.data = s1_victim_line;
       if (victim_act.send_putm)      vn0_msg_new.msg_type = MSG_PUTM;
       else if (victim_act.send_pute) vn0_msg_new.msg_type = MSG_PUTE;
       else                           vn0_msg_new.msg_type = MSG_PUTS;
@@ -683,6 +715,7 @@ module l1_cache
 
   assign vn0_q_wr_valid = s1_evict || s1_alloc;
   assign vn0_q_wr_msg   = vn0_msg_new;
+  assign vn0_q_wr_has_data = s1_evict && victim_act.send_putm;
 
   // VN1 forwards go through a small FSM. M/E + Fwd-GetS sends two messages
   // (data to the requester, refreshed copy to the directory), and the line has
@@ -854,6 +887,8 @@ module l1_cache
       vn1_way_q <= '0; vn1_send_req_q <= 1'b0; vn1_send_dir_q <= 1'b0;
       vn1_send_ack_q <= 1'b0;
       core_resp_valid_o <= 1'b0; core_resp_tag_o <= '0; core_resp_rdata_o <= '0;
+      wb_valid_q <= '0;
+      for (int unsigned i = 0; i < WB_ENTRIES; i++) wb_line_q[i] <= '0;
       for (int unsigned s = 0; s < L1_SETS; s++) begin
         plru_q[s] <= 1'b0;
         for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -881,7 +916,7 @@ module l1_cache
               state_q[vn1_set][vn1_way] <= vn1_next;
             end
             if (vn1_needs_line && vn1_in_mshr) begin
-              vn1_line_q <= mshr[vn1_idx].data;
+              vn1_line_q <= wb_line_q[mshr[vn1_idx].wb_idx];
               vn1_fsm_q  <= V1_SEND;
             end else if (vn1_needs_array) begin
               vn1_fsm_q <= V1_READ;
@@ -956,6 +991,18 @@ module l1_cache
         // state moves to the eviction MSHR
         state_q[s1_set][s1_victim] <= L1_I;
         plru_q[s1_set]             <= ~s1_victim[0];
+      end
+
+      // ---- Writeback buffer ----
+      for (int unsigned i = 0; i < WB_ENTRIES; i++) begin
+        if (retire_now && mshr[retire_idx].is_evict && mshr[retire_idx].has_wb &&
+            (mshr[retire_idx].wb_idx == WB_IDX_W'(i))) begin
+          wb_valid_q[i] <= 1'b0;
+        end
+        if (s1_evict && victim_has_line && (wb_alloc_idx == WB_IDX_W'(i))) begin
+          wb_valid_q[i] <= 1'b1;
+          wb_line_q[i]  <= s1_victim_line;
+        end
       end
 
       if (s1_alloc) begin

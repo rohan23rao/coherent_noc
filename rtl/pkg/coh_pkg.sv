@@ -60,6 +60,9 @@ package coh_pkg;
   // ---- MSHR / TBE ----
   localparam int unsigned MSHR_ENTRIES = 4;
   localparam int unsigned MSHR_IDX_W   = $clog2(MSHR_ENTRIES);       // 2
+  // writeback buffer: lines of evicted M/E victims waiting for their Put-Ack
+  localparam int unsigned WB_ENTRIES   = 2;
+  localparam int unsigned WB_IDX_W     = (WB_ENTRIES > 1) ? $clog2(WB_ENTRIES) : 1;
   localparam int unsigned TBE_ENTRIES  = 4;
   localparam int unsigned TBE_IDX_W    = $clog2(TBE_ENTRIES);        // 2
   localparam int unsigned CORE_TAG_W   = 4;
@@ -207,6 +210,8 @@ package coh_pkg;
   } coh_msg_t;
 
   localparam int unsigned COH_MSG_W = $bits(coh_msg_t);
+  // everything but the line; data is the low LINE_W bits of the struct
+  localparam int unsigned COH_HDR_W = COH_MSG_W - LINE_W;
 
   // ---- L1 controller events (state table columns) ----
   typedef enum logic [3:0] {
@@ -311,6 +316,8 @@ package coh_pkg;
     logic [CORE_TAG_W-1:0]         core_tag;
     logic [L1_WAY_W-1:0]           victim_way;
     logic                          is_evict;     // Put transaction
+    logic                          has_wb;       // eviction owns a writeback buffer entry
+    logic [WB_IDX_W-1:0]           wb_idx;
     logic                          done;         // finished, ready to retire
   } mshr_e;
 
