@@ -36,6 +36,8 @@ module input_unit
   output logic [VCS_PER_PORT-1:0]                 sa_head_o,
   // routed output port of each VC, one-hot
   output logic [VCS_PER_PORT-1:0][NUM_PORTS-1:0]  vc_route_o,
+  // sa_sel_i picks the flit offered to the crossbar, sa_grant_i sends it
+  input  logic [VCS_PER_PORT-1:0]                 sa_sel_i,
   input  logic [VCS_PER_PORT-1:0]                 sa_grant_i,
   output flit_t                                   sa_flit_o
 );
@@ -146,13 +148,15 @@ module input_unit
   end
 
   // ---- selected flit (combinational, feeds the crossbar) ----
-  // sa_grant_i is one-hot or zero, so this is an AND-OR, not a priority chain
+  // Selected by the stage-1 winner, which is known before the final grant.
+  // The crossbar only passes it on if this port also wins stage 2.
+  // sa_sel_i is one-hot or zero, so this is an AND-OR, not a priority chain.
   logic [FLIT_W-1:0] sa_flit_bits;
 
   always_comb begin
     sa_flit_bits = '0;
     for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
-      sa_flit_bits |= FLIT_W'(buf_rd_flit[v]) & {FLIT_W{sa_grant_i[v]}};
+      sa_flit_bits |= FLIT_W'(buf_rd_flit[v]) & {FLIT_W{sa_sel_i[v]}};
     end
   end
 
@@ -182,6 +186,11 @@ module input_unit
   end
 
 `ifndef SYNTHESIS
+  // the flit that is popped has to be the one on sa_flit_o
+  a_grant_is_selected : assert property (@(posedge clk) disable iff (!rst_n)
+    (sa_grant_i & ~sa_sel_i) == '0)
+    else $error("input_unit: grant %b is not the selected VC %b", sa_grant_i, sa_sel_i);
+
   // a head may only arrive at an idle VC
   for (genvar v = 0; v < int'(VCS_PER_PORT); v++) begin : gen_vc_asserts
     a_head_only_when_idle : assert property (@(posedge clk) disable iff (!rst_n)
