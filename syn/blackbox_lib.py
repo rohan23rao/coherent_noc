@@ -46,7 +46,7 @@ def widths(params):
     w = params.get("WIDTH", 32)
     d = params.get("DEPTH", 64)
     abits = max(1, int(math.ceil(math.log2(d))) if d > 1 else 1)
-    return {"addr_i": abits, "wdata_i": w, "rdata_o": w}
+    return {"addr_i": abits, "wdata_i": w, "wmask_i": w // 8, "rdata_o": w}
 
 
 def setup_arc(ps):

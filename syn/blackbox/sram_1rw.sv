@@ -18,6 +18,7 @@ module sram_1rw #(
   input  logic                    we_i,
   input  logic [ADDR_BITS-1:0]    addr_i,
   input  logic [WIDTH-1:0]        wdata_i,
+  input  logic [WIDTH/8-1:0]      wmask_i,
   output logic [WIDTH-1:0]        rdata_o
 );
   // empty: black box

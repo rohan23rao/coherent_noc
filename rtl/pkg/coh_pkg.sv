@@ -307,10 +307,8 @@ package coh_pkg;
     logic [LINE_ADDR_W-1:0]        addr;
     l1_state_e                     state;
     logic signed [ACK_CNT_W-1:0]   ack_cnt;
-    logic [LINE_W-1:0]             data;
-    logic                          data_valid;   // fill data has arrived
     core_op_e                      op;
-    logic [WORD_W-1:0]             wdata;
+    logic [WORD_W-1:0]             wdata;        // store data; the response word once data is in
     logic [BE_W-1:0]               be;
     logic [WORD_SEL_W-1:0]         word_sel;    // word of the line the core asked for
     logic [CORE_TAG_W-1:0]         core_tag;
