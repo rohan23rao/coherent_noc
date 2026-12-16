@@ -96,59 +96,75 @@ module mshr_file
   end
 
   // ---- sequential ----
+  // One-hot write selects. Every entry has its own enable, so no write goes
+  // through a variable index into the packed array.
+  logic [MSHR_ENTRIES-1:0] free_sel;
+  logic [MSHR_ENTRIES-1:0] alloc_sel;
+  logic [MSHR_ENTRIES-1:0] upd_sel;
+
+  always_comb begin
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      free_sel[i]  = free_valid_i && (free_idx_i == MSHR_IDX_W'(i));
+      alloc_sel[i] = alloc_valid_i && alloc_ready_o && (alloc_idx_o == MSHR_IDX_W'(i));
+      upd_sel[i]   = upd_valid_i && (upd_idx_i == MSHR_IDX_W'(i));
+    end
+  end
+
+  // Later writes win within an entry: free, then allocate, then update.
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
       for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
         mshr_q[i] <= '0;
       end
     end else begin
-      if (free_valid_i) begin
-        mshr_q[free_idx_i].valid      <= 1'b0;
-        mshr_q[free_idx_i].data_valid <= 1'b0;
-        mshr_q[free_idx_i].state      <= L1_I;
-        mshr_q[free_idx_i].done       <= 1'b0;
-      end
+      for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+        if (free_sel[i]) begin
+          mshr_q[i].valid      <= 1'b0;
+          mshr_q[i].data_valid <= 1'b0;
+          mshr_q[i].state      <= L1_I;
+          mshr_q[i].done       <= 1'b0;
+        end
 
-      if (alloc_valid_i && alloc_ready_o) begin
-        mshr_q[alloc_idx_o].valid      <= 1'b1;
-        mshr_q[alloc_idx_o].addr       <= alloc_addr_i;
-        mshr_q[alloc_idx_o].state      <= alloc_state_i;
-        mshr_q[alloc_idx_o].ack_cnt    <= '0;
-        mshr_q[alloc_idx_o].data       <= alloc_wb_data_i;
-        mshr_q[alloc_idx_o].data_valid <= 1'b0;
-        mshr_q[alloc_idx_o].op         <= alloc_op_i;
-        mshr_q[alloc_idx_o].wdata      <= alloc_wdata_i;
-        mshr_q[alloc_idx_o].be         <= alloc_be_i;
-        mshr_q[alloc_idx_o].word_sel   <= alloc_word_sel_i;
-        mshr_q[alloc_idx_o].core_tag   <= alloc_tag_i;
-        mshr_q[alloc_idx_o].victim_way <= alloc_way_i;
-        mshr_q[alloc_idx_o].needs_wb   <= alloc_needs_wb_i;
-        mshr_q[alloc_idx_o].wb_addr    <= alloc_wb_addr_i;
-        mshr_q[alloc_idx_o].is_evict   <= alloc_is_evict_i;
-        mshr_q[alloc_idx_o].done       <= 1'b0;
-        mshr_q[alloc_idx_o].fwd_pend   <= '0;
-      end
+        if (alloc_sel[i]) begin
+          mshr_q[i].valid      <= 1'b1;
+          mshr_q[i].addr       <= alloc_addr_i;
+          mshr_q[i].state      <= alloc_state_i;
+          mshr_q[i].ack_cnt    <= '0;
+          mshr_q[i].data       <= alloc_wb_data_i;
+          mshr_q[i].data_valid <= 1'b0;
+          mshr_q[i].op         <= alloc_op_i;
+          mshr_q[i].wdata      <= alloc_wdata_i;
+          mshr_q[i].be         <= alloc_be_i;
+          mshr_q[i].word_sel   <= alloc_word_sel_i;
+          mshr_q[i].core_tag   <= alloc_tag_i;
+          mshr_q[i].victim_way <= alloc_way_i;
+          mshr_q[i].needs_wb   <= alloc_needs_wb_i;
+          mshr_q[i].wb_addr    <= alloc_wb_addr_i;
+          mshr_q[i].is_evict   <= alloc_is_evict_i;
+          mshr_q[i].done       <= 1'b0;
+          mshr_q[i].fwd_pend   <= '0;
+        end
 
-      if (upd_valid_i) begin
-        if (upd_set_state_i) begin
-          mshr_q[upd_idx_i].state <= upd_state_i;
-        end
-        if (upd_done_i) begin
-          mshr_q[upd_idx_i].done <= 1'b1;
-        end
-        if (upd_set_data_i) begin
-          mshr_q[upd_idx_i].data       <= upd_data_i;
-          mshr_q[upd_idx_i].data_valid <= 1'b1;
-        end
-        // signed: Inv-Acks can arrive before the Data that carries the ack
-        // count, so this goes negative until Data adds the count back
-        if (upd_ack_dec_i && upd_ack_add_i) begin
-          mshr_q[upd_idx_i].ack_cnt <= mshr_q[upd_idx_i].ack_cnt + upd_ack_val_i
-                                       - ACK_CNT_W'(1);
-        end else if (upd_ack_dec_i) begin
-          mshr_q[upd_idx_i].ack_cnt <= mshr_q[upd_idx_i].ack_cnt - ACK_CNT_W'(1);
-        end else if (upd_ack_add_i) begin
-          mshr_q[upd_idx_i].ack_cnt <= mshr_q[upd_idx_i].ack_cnt + upd_ack_val_i;
+        if (upd_sel[i]) begin
+          if (upd_set_state_i) begin
+            mshr_q[i].state <= upd_state_i;
+          end
+          if (upd_done_i) begin
+            mshr_q[i].done <= 1'b1;
+          end
+          if (upd_set_data_i) begin
+            mshr_q[i].data       <= upd_data_i;
+            mshr_q[i].data_valid <= 1'b1;
+          end
+          // signed: Inv-Acks can arrive before the Data that carries the ack
+          // count, so this goes negative until Data adds the count back
+          if (upd_ack_dec_i && upd_ack_add_i) begin
+            mshr_q[i].ack_cnt <= mshr_q[i].ack_cnt + upd_ack_val_i - ACK_CNT_W'(1);
+          end else if (upd_ack_dec_i) begin
+            mshr_q[i].ack_cnt <= mshr_q[i].ack_cnt - ACK_CNT_W'(1);
+          end else if (upd_ack_add_i) begin
+            mshr_q[i].ack_cnt <= mshr_q[i].ack_cnt + upd_ack_val_i;
+          end
         end
       end
     end
