@@ -1,0 +1,30 @@
+# Simulation build output
+sim_build/
+obj_dir/
+work/
+*.vvp
+*.vcd
+*.fst
+*.fst.hier
+*.ghw
+
+# cocotb / pytest
+results.xml
+*.result.xml
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Logs and editor scratch
+*.log
+.vscode/
+.idea/
+
+# Synthesis outputs
+syn/out/
+syn/.work/
+
+# Written by the benchmark and the mesh load sweep
+sim/bench.json
+sim/noc_perf.json
+sim/noc_credit_sweep.json
