@@ -1,6 +1,6 @@
 # Microarchitecture
 
-Block by block, as of v3. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
+Block by block, as of v4. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
 
 ## Tile
 
@@ -32,12 +32,22 @@ A core request takes three stages.
 
 | stage | work |
 |---|---|
-| S0 | pick who gets the array port, present the address |
-| S1 | compare tags, look the state up in the MESI table, answer a hit or start a miss |
+| S0 | pick who gets the array port, present the address; read the set's tags and states into the row register |
+| S1 | compare tags from the row register, look the state up in the MESI table, answer a hit or start a miss |
 | S2 | a store's bytes are written to the array through the byte mask |
 
 A load hit answers in 2 cycles. A load that follows a store to the same line
 takes the store's bytes from S2.
+
+The tag and state arrays are 128 entries of flops, and reading one set out
+of them is a 64-to-1 mux. S1 does not do that read. The set a request will
+need is known a cycle earlier, so S0 reads it into a row register (2 tags,
+2 states, the replacement bit) and S1 compares against flops. Forwards and
+responses have a row register each, loaded while the message sits in its
+input register. Six things can write a line's tag or state; each is a write
+port that updates the array and, when the set matches, the three rows, so a
+row always holds what the array will hold next cycle. An assertion compares
+row and array whenever a row is used.
 
 What a miss needs is held in four places, each sized for what it stores:
 
