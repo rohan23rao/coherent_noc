@@ -1,0 +1,8 @@
+`verilator_config
+// Waiver for the mesh-scaling lint pass only (`make lint-scale`).
+//
+// WIDTHCONCAT fires on `rt_flit_i = '0;` in noc_top, the default assignment
+// ahead of the per-port mesh wiring. At 16 tiles that is 16 x 5 x 141 = 11280
+// bits, and Verilator warns on replications wider than 8k. At 2x2 it is 1410
+// bits and the rule does not fire, so the normal lint pass does not need this.
+lint_off -rule WIDTHCONCAT -file "*noc_top.sv"

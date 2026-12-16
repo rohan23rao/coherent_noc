@@ -1,0 +1,12 @@
+`verilator_config
+// Waivers for `make lint-synth-bb`, which lints the design with
+// syn/blackbox/*.sv in place of the behavioural array and memory, the same
+// source set synthesis reads.
+//
+// The stubs have ports that go nowhere, so unused/undriven warnings on those
+// two files are expected. Waived by file. A stub whose port list has drifted
+// from the real module is an error and is not waived.
+
+lint_off -rule UNUSEDSIGNAL -file "*syn/blackbox/*"
+lint_off -rule UNDRIVEN     -file "*syn/blackbox/*"
+lint_off -rule UNUSEDPARAM  -file "*syn/blackbox/*"

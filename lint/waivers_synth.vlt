@@ -1,0 +1,24 @@
+`verilator_config
+// Waivers for `make lint-synth` only, which lints with `SYNTHESIS` defined, so
+// SVA blocks and debug `$display` are compiled out.
+//
+// Each entry is a signal or parameter whose only consumer is an assertion. If
+// the assertion is deleted, delete the waiver and the signal with it.
+
+// mshr_file: TIMEOUT is only read by a_mshr_liveness.
+lint_off -rule UNUSEDPARAM -file "*mshr_file.sv" -match "*TIMEOUT*"
+
+// tbe_file: TIMEOUT is only read by a_tbe_liveness.
+lint_off -rule UNUSEDPARAM -file "*tbe_file.sv" -match "*TIMEOUT*"
+
+// coh_pkg: AGE_W is the width of the age counters those two assertions read.
+lint_off -rule UNUSEDPARAM -file "*coh_pkg.sv" -match "*AGE_W*"
+
+// input_unit: buf_wr_ready is only read by a_no_overflow (no write to a full
+// VC buffer). Credits already prevent that, so nothing else needs the signal.
+lint_off -rule UNUSEDSIGNAL -file "*input_unit.sv" -match "*buf_wr_ready*"
+
+// mem_model: the behavioural memory is smaller than the address space and
+// ignores the upper address bits. Synthesis uses syn/blackbox/mem_model.sv
+// instead, but this pass still elaborates the behavioural one.
+lint_off -rule UNUSEDSIGNAL -file "*mem_model.sv" -match "*req_addr_i*"

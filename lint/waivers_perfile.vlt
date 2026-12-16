@@ -1,0 +1,7 @@
+`verilator_config
+// Waivers for the per-module lint pass only (lint-libs), where each module is
+// elaborated on its own with the package. The whole-design pass does not use
+// this file, so an unused package parameter is still reported there.
+
+// A module elaborated alone reads only a few of coh_pkg's parameters.
+lint_off -rule UNUSEDPARAM -file "*coh_pkg.sv"
