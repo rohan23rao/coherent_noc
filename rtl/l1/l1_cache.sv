@@ -169,6 +169,16 @@ module l1_cache
   logic [L1_TAG_W-1:0] wr_tag     [WR_PORTS];
   logic                wr_plru_en [WR_PORTS];
 
+  // What the ports add up to for each entry: one write enable and one value.
+  // An entry written this way is a register with an enable, and synthesis
+  // can move the enable of a whole tag onto one clock gate.
+  logic                state_we [L1_SETS][L1_WAYS];
+  l1_state_e           state_wd [L1_SETS][L1_WAYS];
+  logic                tag_we   [L1_SETS][L1_WAYS];
+  logic [L1_TAG_W-1:0] tag_wd   [L1_SETS][L1_WAYS];
+  logic                plru_we  [L1_SETS];
+  logic                plru_wd  [L1_SETS];
+
   logic [L1_IDX_W-1:0] data_addr;
   logic                data_en   [L1_WAYS];
   logic                data_we   [L1_WAYS];
@@ -1075,6 +1085,34 @@ module l1_cache
     wr_plru_en[WR_ALLOC] = 1'b1;
   end
 
+  // ---- array entries: enable and value, the ports in order ----
+  always_comb begin
+    for (int unsigned s = 0; s < L1_SETS; s++) begin
+      plru_we[s] = 1'b0;
+      plru_wd[s] = 1'b0;
+      for (int unsigned w = 0; w < L1_WAYS; w++) begin
+        state_we[s][w] = 1'b0;
+        state_wd[s][w] = L1_I;
+        tag_we[s][w]   = 1'b0;
+        tag_wd[s][w]   = '0;
+      end
+    end
+    for (int unsigned k = 0; k < WR_PORTS; k++) begin
+      if (wr_en[k]) begin
+        state_we[wr_set[k]][wr_way[k]] = 1'b1;
+        state_wd[wr_set[k]][wr_way[k]] = wr_state[k];
+        if (wr_tag_en[k]) begin
+          tag_we[wr_set[k]][wr_way[k]] = 1'b1;
+          tag_wd[wr_set[k]][wr_way[k]] = wr_tag[k];
+        end
+        if (wr_plru_en[k]) begin
+          plru_we[wr_set[k]] = 1'b1;
+          plru_wd[wr_set[k]] = ~wr_way[k][0];
+        end
+      end
+    end
+  end
+
   // ---- row registers: next value ----
   // The set each lookup uses next cycle is known from flops and the inputs:
   // the S0 read address, the forward held in or entering its input register,
@@ -1255,12 +1293,12 @@ module l1_cache
         end
       end
 
-      // ---- tag, state and replacement bit: the write ports, in order ----
-      for (int unsigned k = 0; k < WR_PORTS; k++) begin
-        if (wr_en[k]) begin
-          state_q[wr_set[k]][wr_way[k]] <= wr_state[k];
-          if (wr_tag_en[k])  tag_q[wr_set[k]][wr_way[k]] <= wr_tag[k];
-          if (wr_plru_en[k]) plru_q[wr_set[k]]           <= ~wr_way[k][0];
+      // ---- tag, state and replacement bit: each entry on its own enable ----
+      for (int unsigned s = 0; s < L1_SETS; s++) begin
+        if (plru_we[s]) plru_q[s] <= plru_wd[s];
+        for (int unsigned w = 0; w < L1_WAYS; w++) begin
+          if (state_we[s][w]) state_q[s][w] <= state_wd[s][w];
+          if (tag_we[s][w])   tag_q[s][w]   <= tag_wd[s][w];
         end
       end
 
