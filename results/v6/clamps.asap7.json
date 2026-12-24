@@ -1,0 +1,14 @@
+{
+ "cell_types": {
+  "INVx1_ASAP7_75t_R": 691,
+  "NOR2xp33_ASAP7_75t_R": 691
+ },
+ "cells": 1382,
+ "delay_ns": {
+  "ss": 0.0364,
+  "tt": 0.023
+ },
+ "pdk": "asap7",
+ "top": "l1_iso",
+ "yosys_version": "0.70"
+}

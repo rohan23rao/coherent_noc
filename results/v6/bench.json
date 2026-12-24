@@ -1,0 +1,135 @@
+{
+ "breakdown": {
+  "l2_hit_1hop": {
+   "directory": 4.0,
+   "l1_fill": 3.0,
+   "l1_request": 2.0,
+   "n": 24,
+   "network_request": 6.0,
+   "network_response": 8.0,
+   "total": 23.0
+  },
+  "mem_miss_1hop": {
+   "directory": 16.0,
+   "l1_fill": 3.0,
+   "l1_request": 2.0,
+   "n": 24,
+   "network_request": 6.0,
+   "network_response": 8.0,
+   "total": 35.0
+  }
+ },
+ "latency": {
+  "load_from_owner": {
+   "max": 36,
+   "mean": 34.0,
+   "min": 32,
+   "n": 32,
+   "p50": 36,
+   "p95": 36
+  },
+  "load_hit": {
+   "max": 3,
+   "mean": 2.0,
+   "min": 2,
+   "n": 200,
+   "p50": 2,
+   "p95": 2
+  },
+  "load_miss_l2_0hop": {
+   "max": 29,
+   "mean": 24.0,
+   "min": 19,
+   "n": 64,
+   "p50": 29,
+   "p95": 29
+  },
+  "load_miss_l2_1hop": {
+   "max": 33,
+   "mean": 28.0,
+   "min": 23,
+   "n": 128,
+   "p50": 33,
+   "p95": 33
+  },
+  "load_miss_l2_2hop": {
+   "max": 37,
+   "mean": 32.0,
+   "min": 27,
+   "n": 64,
+   "p50": 37,
+   "p95": 37
+  },
+  "load_miss_mem_0hop": {
+   "max": 31,
+   "mean": 31.0,
+   "min": 31,
+   "n": 16,
+   "p50": 31,
+   "p95": 31
+  },
+  "load_miss_mem_1hop": {
+   "max": 35,
+   "mean": 35.0,
+   "min": 35,
+   "n": 32,
+   "p50": 35,
+   "p95": 35
+  },
+  "load_miss_mem_2hop": {
+   "max": 39,
+   "mean": 39.0,
+   "min": 39,
+   "n": 16,
+   "p50": 39,
+   "p95": 39
+  },
+  "store_from_owner": {
+   "max": 37,
+   "mean": 36.97,
+   "min": 36,
+   "n": 256,
+   "p50": 37,
+   "p95": 37
+  },
+  "store_hit": {
+   "max": 3,
+   "mean": 3.0,
+   "min": 2,
+   "n": 200,
+   "p50": 3,
+   "p95": 3
+  },
+  "store_upgrade_3inv": {
+   "max": 40,
+   "mean": 39.97,
+   "min": 39,
+   "n": 32,
+   "p50": 40,
+   "p95": 40
+  }
+ },
+ "params": {
+  "ENABLE_E": 1,
+  "MEM_LAT": 8,
+  "MEM_LINES": 16384,
+  "MSHR_TO": 40000,
+  "TBE_TO": 20000
+ },
+ "throughput": {
+  "random_16_lines": {
+   "cycles": 73440,
+   "mean_latency": 57.4,
+   "ops": 20000,
+   "ops_per_kcycle": 272.33,
+   "p95_latency": 111
+  },
+  "random_512_lines": {
+   "cycles": 69309,
+   "mean_latency": 53.58,
+   "ops": 20000,
+   "ops_per_kcycle": 288.56,
+   "p95_latency": 94
+  }
+ }
+}

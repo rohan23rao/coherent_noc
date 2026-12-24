@@ -3,7 +3,9 @@
 Everything here is read from `results/` by `scripts/report.py`, which prints
 the tables and draws the plots. One directory per iteration: `bench.json`
 from simulation, `synth/*.json` from synthesis, `power/` from the power flow,
-and from v5 the clock gating sweep and what the gating test counted.
+from v5 the clock gating sweep and what the gating test counted, and from v6
+the delay of the isolation clamps and the cycles the power gating test
+measured.
 
 ## How the numbers are produced
 
@@ -36,19 +38,23 @@ compiler for either library, so their timing is an assumption: 200 ps
 clock-to-data and 50 ps setup on ASAP7, 1200 ps and 300 ps on sky130. Cell
 and flop counts do not include the arrays.
 
-**Power.** One tile's four blocks, from simulated activity on the mapped
-netlists.
+**Power.** One tile's four blocks, and from v6 its power controller and
+isolation clamps, from simulated activity on the mapped netlists.
 
 1. `make power-trace` runs seven workloads on the full system
    (`tb/tests/bench_power.py`, seed 7) and records every input and output of
    tile 0's L1, directory bank, network interface and router on every cycle,
-   sampled in the middle of the cycle.
+   sampled in the middle of the cycle. From v6 there are five more
+   workloads, for one sleep and one wake of the L1 and the same requests
+   without the sleep.
 2. `syn/power.py` replays each block's inputs into its mapped netlist. The
    cells are zero-delay models written from the Liberty functions; the SRAM
    black boxes are the behavioural array. Every output of the netlist is
    compared with the recorded RTL output on every cycle, and one difference
    stops the flow. So this is a gate-level simulation, with limits: zero
-   delay, one block at a time, driven by recorded traces.
+   delay, one block at a time, driven by recorded traces. When the power
+   controller stops the L1's clock, the replay stops the netlist's clock in
+   the same cycles.
 3. The simulator writes the switching activity (SAIF). OpenSTA reads it and
    reports power. The flow refuses a result where fewer than 95% of the pins
    that are on a net have simulated activity.
@@ -84,8 +90,14 @@ Conditions, the same for every version:
 - The SRAM arrays are not in the Liberty and not in the power. There is a
   separate table below for what they would add under three assumptions, and
   it is not a measurement.
-- A tile here is the four blocks. The four message hold registers and the
-  memory model are not synthesized and not counted.
+- A tile here is the four blocks, and from v6 the power controller and the
+  clamps. The four message hold registers and the memory model are not
+  synthesized and not counted. Neither is the power switch, which has no
+  cell in either library, nor the clock gate in front of the L1's clock,
+  which is one cell in `tile_top`.
+- Nothing was simulated without supply at gate level. The netlists have no
+  supply pins. For the time an L1 is off its cells are counted as zero, and
+  its clamped outputs are replayed as 0.
 - The units were checked by hand on one inverter (`INVx1_ASAP7_75t_R`, one
   output toggle per nanosecond into 1.44 fF at 0.70 V). OpenSTA reports
   0.353 uW of switching power, which is C V^2 / 2 per toggle. It reports
@@ -120,6 +132,7 @@ Conditions, the same for every version:
 
 | | clock, ns | hit, cycles | miss, cycles | miss, ns | ops / 1000 cycles | M ops / s | cells | flops |
 |---|---|---|---|---|---|---|---|---|
+| **v6** | 1.11 | 2 | 23 | 25.6 | 289 | 260 | 143,180 | 46,150 |
 | **v5** | 1.15 | 2 | 23 | 26.5 | 289 | 251 | 143,907 | 46,138 |
 | **v4*** | 1.10 | 2 | 23 | 25.3 | 289 | 262 | 226,680 | 46,127 |
 | **v4** | 1.08 | 2 | 23 | 24.8 | 289 | 268 | 236,494 | 46,192 |
@@ -138,6 +151,13 @@ compared with each other.
 v5 has 36% fewer cells than v4* because a flop with an enable is no longer a
 flop and a mux. The 1,684 clock gates are counted as cells.
 
+v6 adds the power controller (77 cells, 10 flops) and the isolation clamps
+(1,382 cells) to the tile, and 2 flops to the L1. Its tile is still 727
+cells smaller than v5's, and its clock 0.04 ns shorter, because the L1 came
+out of synthesis 2,186 cells smaller. That is abc, not the design: the
+L1's RTL gained logic. It is the size of what this flow moves between two
+runs of nearly the same block, and I read the v5 and v6 clocks as equal.
+
 ![time for a miss](img/miss_time.png)
 
 ![cycles for a miss](img/miss_cycles.png)
@@ -146,32 +166,32 @@ flop and a mux. The 1,684 clock gates are counted as cells.
 
 ASAP7, typical corner (0.70 V, 25 C)
 
-| block | v5 | v4* | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|
-| L1 cache | 1.15 ns, 37.1k cells, 6,096 flops | 1.10 ns, 45.2k cells, 6,096 flops | 1.08 ns, 46.0k cells, 6,096 flops | 1.27 ns, 50.9k cells, 5,966 flops | 3.32 ns, 51.4k cells, 5,639 flops | no netlist |
-| L2 + directory | 0.95 ns, 57.0k cells, 19,378 flops | 1.02 ns, 95.9k cells, 19,367 flops | 0.98 ns (as v2) | 0.98 ns (as v2) | 0.98 ns, 98.9k cells, 19,378 flops | 1.00 ns, 104.8k cells, 21,124 flops |
-| router | 0.78 ns, 38.1k cells, 17,911 flops | 0.78 ns, 72.2k cells, 17,911 flops | 0.84 ns (as v3) | 0.84 ns, 78.0k cells, 17,965 flops | 1.27 ns (as v1) | 1.27 ns, 83.8k cells, 17,770 flops |
-| NIC | 0.77 ns, 11.7k cells, 2,753 flops | 0.74 ns, 13.3k cells, 2,753 flops | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns, 13.6k cells, 2,753 flops |
+| block | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|
+| L1 cache | 1.11 ns, 34.9k cells, 6,098 flops | 1.15 ns, 37.1k cells, 6,096 flops | 1.10 ns, 45.2k cells, 6,096 flops | 1.08 ns, 46.0k cells, 6,096 flops | 1.27 ns, 50.9k cells, 5,966 flops | 3.32 ns, 51.4k cells, 5,639 flops | no netlist |
+| L2 + directory | 0.95 ns (as v5) | 0.95 ns, 57.0k cells, 19,378 flops | 1.02 ns, 95.9k cells, 19,367 flops | 0.98 ns (as v2) | 0.98 ns (as v2) | 0.98 ns, 98.9k cells, 19,378 flops | 1.00 ns, 104.8k cells, 21,124 flops |
+| router | 0.78 ns (as v5) | 0.78 ns, 38.1k cells, 17,911 flops | 0.78 ns, 72.2k cells, 17,911 flops | 0.84 ns (as v3) | 0.84 ns, 78.0k cells, 17,965 flops | 1.27 ns (as v1) | 1.27 ns, 83.8k cells, 17,770 flops |
+| NIC | 0.77 ns (as v5) | 0.77 ns, 11.7k cells, 2,753 flops | 0.74 ns, 13.3k cells, 2,753 flops | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns, 13.6k cells, 2,753 flops |
 
 ![clock period by block](img/clock_period.png)
 
 ASAP7, slow corner (0.63 V, 100 C)
 
-| block | v5 | v4* | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|
-| L1 cache | 1.72 ns | 1.65 ns | 1.61 ns | 1.92 ns | 4.96 ns | no netlist |
-| L2 + directory | 1.41 ns | 1.53 ns | 1.47 ns (as v2) | 1.47 ns (as v2) | 1.47 ns | 1.50 ns |
-| router | 1.17 ns | 1.17 ns | 1.27 ns (as v3) | 1.27 ns | 1.92 ns (as v1) | 1.92 ns |
-| NIC | 1.16 ns | 1.10 ns | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns |
+| block | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|
+| L1 cache | 1.67 ns | 1.72 ns | 1.65 ns | 1.61 ns | 1.92 ns | 4.96 ns | no netlist |
+| L2 + directory | 1.41 ns (as v5) | 1.41 ns | 1.53 ns | 1.47 ns (as v2) | 1.47 ns (as v2) | 1.47 ns | 1.50 ns |
+| router | 1.17 ns (as v5) | 1.17 ns | 1.17 ns | 1.27 ns (as v3) | 1.27 ns | 1.92 ns (as v1) | 1.92 ns |
+| NIC | 1.16 ns (as v5) | 1.16 ns | 1.10 ns | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns |
 
 sky130, typical corner (1.80 V, 25 C)
 
-| block | v5 | v4* | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|
-| L1 cache | 6.56 ns | 5.95 ns | 6.42 ns | 7.30 ns | 20.81 ns | no netlist |
-| L2 + directory | 6.07 ns | 6.48 ns | 6.52 ns (as v2) | 6.52 ns (as v2) | 6.52 ns | 6.47 ns |
-| router | 5.75 ns | 5.04 ns | 5.38 ns (as v3) | 5.38 ns | 9.03 ns (as v1) | 9.03 ns |
-| NIC | 4.30 ns | 4.38 ns | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns |
+| block | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|
+| L1 cache | 6.32 ns | 6.56 ns | 5.95 ns | 6.42 ns | 7.30 ns | 20.81 ns | no netlist |
+| L2 + directory | 6.07 ns (as v5) | 6.07 ns | 6.48 ns | 6.52 ns (as v2) | 6.52 ns (as v2) | 6.52 ns | 6.47 ns |
+| router | 5.75 ns (as v5) | 5.75 ns | 5.04 ns | 5.38 ns (as v3) | 5.38 ns | 9.03 ns (as v1) | 9.03 ns |
+| NIC | 4.30 ns (as v5) | 4.30 ns | 4.38 ns | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns |
 
 v5 is the first version with clock gates. On ASAP7 the directory bank got
 faster (1.02 to 0.95 ns, the enable muxes are off its paths) and the L1 got
@@ -186,29 +206,37 @@ path as before with one or two more levels of logic from abc. The slowest
 block went from 6.48 to 6.57 ns. I do not have enough runs to say how much
 of a single block's change is the netlist and how much is abc.
 
+In v6 only the L1 was synthesized again; the other three blocks are v5's
+netlists. The L1 moved from 1.15 to 1.11 ns on ASAP7 and from 6.56 to
+6.32 ns on sky130 with two more flops and a few more gates, on the same
+path. The power controller (0.35 ns) and the clamps are not in the table;
+they are under [Power gating](#power-gating).
+
 ## Latency and throughput
 
-| cycles, best case | v5 | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|
-| load, hit | 2 | 2 | 2 | 2 | 2 |
-| store, hit | 2 | 2 | 2 | 2 | 2 |
-| load miss, line in L2, home tile | 19 | 19 | 19 | 20 | 20 |
-| load miss, line in L2, 1 hop | 23 | 23 | 23 | 26 | 26 |
-| load miss, line in L2, 2 hops | 27 | 27 | 27 | 32 | 32 |
-| load miss, from memory, 1 hop | 35 | 35 | 35 | 38 | 38 |
-| load, line owned by another core | 32 | 32 | 32 | 34 | 34 |
-| store, line owned by another core | 36 | 36 | 36 | 40 | 40 |
-| store upgrade, 3 sharers to invalidate | 39 | 39 | 39 | 46 | 46 |
-| 4 cores, random over 512 lines, ops/kcycle | 289 | 289 | 289 | 269 | 269 |
-| 4 cores, random over 16 lines, ops/kcycle | 272 | 272 | 272 | 249 | 253 |
+| cycles, best case | v6 | v5 | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|
+| load, hit | 2 | 2 | 2 | 2 | 2 | 2 |
+| store, hit | 2 | 2 | 2 | 2 | 2 | 2 |
+| load miss, line in L2, home tile | 19 | 19 | 19 | 19 | 20 | 20 |
+| load miss, line in L2, 1 hop | 23 | 23 | 23 | 23 | 26 | 26 |
+| load miss, line in L2, 2 hops | 27 | 27 | 27 | 27 | 32 | 32 |
+| load miss, from memory, 1 hop | 35 | 35 | 35 | 35 | 38 | 38 |
+| load, line owned by another core | 32 | 32 | 32 | 32 | 34 | 34 |
+| store, line owned by another core | 36 | 36 | 36 | 36 | 40 | 40 |
+| store upgrade, 3 sharers to invalidate | 39 | 39 | 39 | 39 | 46 | 46 |
+| 4 cores, random over 512 lines, ops/kcycle | 289 | 289 | 289 | 289 | 269 | 269 |
+| 4 cores, random over 16 lines, ops/kcycle | 272 | 272 | 272 | 272 | 249 | 253 |
 
 The 512-line run is mostly private data: misses and evictions. The 16-line
 run is four cores fighting over the same lines, so most stores have to take
 the line from another core first.
 
-v5 has the cycle counts of v4. Clock gating adds no cycle anywhere: the test
-compares every port of every block on every cycle with gating on and off.
-
+v5 and v6 have the cycle counts of v4. Clock gating adds no cycle anywhere,
+and the power controller adds none while nobody asks for sleep: two tests
+compare every port of every block on every cycle, one with gating on and
+off, one with the controller built in and left out. What a sleep and a wake
+cost in cycles is under [Power gating](#power-gating).
 
 ## Clock gating
 
@@ -297,11 +325,15 @@ The results of v5 use 8 for all four blocks. I picked it before this sweep
 had run at 4, and the sweep says 4 is better for the L1 by 0.48 mW, which
 is 7% of the busy tile. The router and the directory bank were not swept.
 
+In v6 the L1 has 6,098 flops and 256 gates, and 948 of the flops are behind
+the block's gate only. The other three blocks are v5's netlists.
+
 ## Power
 
 One tile: its L1, its L2 and directory bank, its network interface and its
-router. Every table gives the tile and the L1 on its own. The L1 is 13% of
-the tile's flops, and 20% of its cells in v4 and 26% in v5, so a saving in
+router, and from v6 its power controller and its isolation clamps. Every
+table gives the tile and the L1 on its own. The L1 is 13% of the tile's
+flops, and 20% of its cells in v4, 26% in v5 and 24% in v6, so a saving in
 the L1 is a much smaller saving in the tile; I never quote one as the
 other.
 
@@ -325,14 +357,45 @@ tile 0:
   forwards.
 
 The seed is fixed (7), so the traces are the same on every run. The v5
-traces are byte for byte the v4 traces.
+traces are byte for byte the v4 traces. In v6 the traces of the bank, the
+network interface and the router are byte for byte the same again; the
+L1's differ only in its new ports.
 
 ### ASAP7, typical corner
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v6** | 0.20 | 7.04 | 0.05 | 1.88 | 129.5 |
 | **v5** | 0.19 | 7.02 | 0.05 | 1.87 | 129.0 |
 | **v4** | 56.43 | 57.08 | 7.46 | 7.66 | 1048.9 |
+
+v6, by workload:
+
+| workload | cycles | tile, mW | clock and flops, mW | logic, mW | leakage, uW | L1 alone, mW | pJ per operation |
+|---|---|---|---|---|---|---|---|
+| all four cores idle | 5,006 | 0.20 | 0.18 | 0.004 | 21.6 | 0.05 |  |
+| another core busy, this one idle | 55,241 | 2.01 | 1.85 | 0.138 | 21.6 | 0.05 |  |
+| this core busy, the others idle | 55,268 | 5.58 | 4.93 | 0.627 | 21.7 | 1.96 | 77.1 |
+| all busy, 512 lines | 69,253 | 7.22 | 6.12 | 1.077 | 21.8 | 1.86 | 125.0 |
+| all busy, 16 contended lines | 73,508 | 7.04 | 6.02 | 1.006 | 21.8 | 1.88 | 129.5 |
+| bursts with idle gaps | 134,920 | 1.41 | 1.21 | 0.178 | 21.8 | 0.36 | 119.0 |
+| idle owner serves another core's reads | 4,734 | 2.64 | 2.41 | 0.207 | 21.7 | 0.75 | 162.6 |
+
+v6, by block:
+
+| block | idle, mW | busy, mW | busy: clock and flops | busy: logic | leakage, uW | share of busy tile |
+|---|---|---|---|---|---|---|
+| L1 cache | 0.05 | 1.88 | 1.60 | 0.279 | 3.6 | 27% |
+| L2 + directory | 0.04 | 1.06 | 0.92 | 0.130 | 8.9 | 15% |
+| router | 0.09 | 3.41 | 3.05 | 0.348 | 7.7 | 48% |
+| NIC | 0.01 | 0.68 | 0.44 | 0.246 | 1.5 | 10% |
+| tile | 0.20 | 7.04 | 6.02 | 1.006 | 21.8 | 100% |
+
+v6 with nobody asleep is v5 plus the controller and the clamps. An idle
+tile is 0.20 mW against 0.19 mW and a busy one 7.04 mW against 7.02 mW.
+The controller's 10 flops are on the free clock and use 12 uW; the clamps
+use 0.1 uW idle and 3 uW busy. The L1 is a new netlist and its busy power
+moved from 1.87 to 1.88 mW. All of it is inside the noise of this flow.
 
 v5, by workload:
 
@@ -402,8 +465,35 @@ a busy one does. The logic is 2% of a busy tile and leakage is 0.04%.
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v6** | 0.39 | 4.21 | 0.07 | 1.10 | 108.3 |
 | **v5** | 0.38 | 4.20 | 0.08 | 1.09 | 108.0 |
 | **v4** | 31.78 | 32.13 | 4.21 | 4.32 | 826.7 |
+
+v6, by workload:
+
+| workload | cycles | tile, mW | clock and flops, mW | logic, mW | leakage, uW | L1 alone, mW | pJ per operation |
+|---|---|---|---|---|---|---|---|
+| all four cores idle | 5,006 | 0.39 | 0.10 | 0.002 | 289.0 | 0.07 |  |
+| another core busy, this one idle | 55,241 | 1.40 | 1.03 | 0.076 | 290.9 | 0.07 |  |
+| this core busy, the others idle | 55,268 | 3.39 | 2.75 | 0.347 | 292.9 | 1.14 | 65.5 |
+| all busy, 512 lines | 69,253 | 4.31 | 3.42 | 0.595 | 295.5 | 1.08 | 104.4 |
+| all busy, 16 contended lines | 73,508 | 4.21 | 3.36 | 0.557 | 295.1 | 1.10 | 108.3 |
+| bursts with idle gaps | 134,920 | 1.07 | 0.68 | 0.098 | 295.2 | 0.25 | 126.2 |
+| idle owner serves another core's reads | 4,734 | 1.75 | 1.34 | 0.114 | 291.6 | 0.47 | 151.0 |
+
+v6, by block:
+
+| block | idle, mW | busy, mW | busy: clock and flops | busy: logic | leakage, uW | share of busy tile |
+|---|---|---|---|---|---|---|
+| L1 cache | 0.07 | 1.10 | 0.89 | 0.154 | 49.8 | 26% |
+| L2 + directory | 0.14 | 0.70 | 0.51 | 0.072 | 120.3 | 17% |
+| router | 0.15 | 2.00 | 1.70 | 0.192 | 103.8 | 47% |
+| NIC | 0.02 | 0.40 | 0.24 | 0.137 | 20.3 | 10% |
+| tile | 0.39 | 4.21 | 3.36 | 0.557 | 295.1 | 100% |
+
+The same at the slow corner: 0.39 mW idle and 4.21 mW busy, against 0.38
+and 4.20 mW. Leakage is 0.30 mW, and the L1's part of it, 50 uW, is what
+switching the L1 off can save here.
 
 v5, by workload:
 
@@ -460,8 +550,35 @@ Leakage is 14 times higher than at the typical corner (0.34 mW against
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v6** | 0.80 | 31.23 | 0.21 | 9.03 | 3672.9 |
 | **v5** | 0.74 | 31.16 | 0.21 | 9.03 | 3664.4 |
 | **v4** | 272.79 | 280.21 | 36.05 | 38.08 | 32955.9 |
+
+v6, by workload:
+
+| workload | cycles | tile, mW | clock and flops, mW | logic, mW | leakage, uW | L1 alone, mW | pJ per operation |
+|---|---|---|---|---|---|---|---|
+| all four cores idle | 5,006 | 0.80 | 0.79 | 0.011 | 0.9 | 0.21 |  |
+| another core busy, this one idle | 55,241 | 9.13 | 8.48 | 0.643 | 0.9 | 0.20 |  |
+| this core busy, the others idle | 55,268 | 26.25 | 22.95 | 3.303 | 0.9 | 9.65 | 2321.4 |
+| all busy, 512 lines | 69,253 | 32.51 | 27.01 | 5.491 | 0.8 | 9.09 | 3601.9 |
+| all busy, 16 contended lines | 73,508 | 31.23 | 26.10 | 5.128 | 0.8 | 9.03 | 3672.9 |
+| bursts with idle gaps | 134,920 | 6.21 | 5.31 | 0.905 | 0.8 | 1.69 | 3352.4 |
+| idle owner serves another core's reads | 4,734 | 12.25 | 11.20 | 1.048 | 0.9 | 3.60 | 4832.2 |
+
+v6, by block:
+
+| block | idle, mW | busy, mW | busy: clock and flops | busy: logic | leakage, uW | share of busy tile |
+|---|---|---|---|---|---|---|
+| L1 cache | 0.21 | 9.03 | 7.46 | 1.575 | 0.1 | 29% |
+| L2 + directory | 0.15 | 4.31 | 3.74 | 0.570 | 0.4 | 14% |
+| router | 0.36 | 14.67 | 13.11 | 1.567 | 0.3 | 47% |
+| NIC | 0.03 | 3.14 | 1.74 | 1.400 | 0.1 | 10% |
+| tile | 0.80 | 31.23 | 26.10 | 5.128 | 0.8 | 100% |
+
+On sky130 the idle tile went from 0.74 to 0.80 mW. The controller and the
+clamps are 0.06 mW of always-on logic there, which is small next to a busy
+tile and 8% of an idle one. The busy tile is 31.23 mW against 31.16 mW.
 
 v5, by workload:
 
@@ -524,7 +641,9 @@ OpenSTA reports how many pins got their activity from the simulation.
   The router is the 90.1%. The pins without activity are the unused set
   pin of each of its flops, tied to 1, as in v4; with the enable muxes
   gone the flops are a larger share of its pins.
-- sky130: 100.0% of all pins in both versions.
+- ASAP7, v6: the same range. The L1, the controller and the clamps are
+  the new netlists; the other three blocks are v5's.
+- sky130: 100.0% of all pins in all three versions.
 
 The first sky130 run had 81.5%. yosys names a flattened net after the RTL
 signal, with brackets in an escaped identifier, and on sky130 the flop
@@ -544,6 +663,18 @@ model. The only public ASAP7 memory model I found is FakeRAM2.0's
 ships, so they are placeholders and not characterized values. I use them as
 the top of a sweep (2.69 pJ per access, 129 uW per array) and show 10 and
 100 times less next to it. The accesses are counted in simulation.
+
+v6:
+
+| workload | L1 accesses per 1000 cycles | L2 accesses per 1000 cycles | measured tile, mW | arrays at 0.027 pJ, 1.3 uW: mW | arrays at 0.27 pJ, 13.0 uW: mW | arrays at 2.69 pJ, 129.0 uW: mW |
+|---|---|---|---|---|---|---|
+| all four cores idle | 0 | 0 | 0.20 | 0.013 | 0.130 | 1.290 |
+| another core busy, this one idle | 0 | 321 | 2.01 | 0.020 | 0.199 | 1.981 |
+| this core busy, the others idle | 1474 | 322 | 5.58 | 0.052 | 0.518 | 5.155 |
+| all busy, 512 lines | 1210 | 1010 | 7.22 | 0.061 | 0.609 | 6.066 |
+| all busy, 16 contended lines | 1310 | 942 | 7.04 | 0.062 | 0.616 | 6.136 |
+| bursts with idle gaps | 174 | 166 | 1.41 | 0.020 | 0.204 | 2.022 |
+| idle owner serves another core's reads | 414 | 213 | 2.64 | 0.027 | 0.265 | 2.638 |
 
 v5:
 
@@ -573,9 +704,236 @@ In v4 the arrays at the top of the sweep would add 10% to a busy tile. In
 v5 the same arrays would be the larger part of an idle tile and nearly half
 of a busy one: ten arrays leaking 1.29 mW next to an idle tile of 0.19 mW,
 and 6.1 mW of accesses and leakage next to a busy tile of 7.02 mW. At the
-bottom of the sweep they still would not matter. I do not know where a real 7 nm array falls, so the measured tables
-leave them out, but after v5 the answer to that question decides where the
-power of this design is.
+bottom of the sweep they still would not matter. I do not know where a
+real 7 nm array falls, so the measured tables leave them out, but after v5
+the answer to that question decides where the power of this design is, and
+in v6 it decides whether switching the L1 off is worth anything.
+
+## Power gating
+
+v6. The L1 of a tile can be switched off. How, and why it is safe, is in
+[power.md](power.md). This section is what it costs and when it pays.
+
+### What it adds
+
+| | ASAP7, typical | ASAP7, slow | sky130, typical |
+|---|---|---|---|
+| power controller, cells | 77 | | 65 |
+| power controller, flops | 10 | | 10 |
+| power controller, minimum period | 0.35 ns | 0.52 ns | 2.45 ns |
+| clamps, cells for 691 bits | 1,382 | | 691 |
+| clamp delay on every L1 output | 23 ps | 36 ps | 100 ps |
+| L1, flops added | 2 | | 2 |
+| cycles added while awake | 0 | 0 | 0 |
+
+ASAP7 has no isolation cell, so a clamp there is an inverter and a NOR. On
+sky130 abc picked `sky130_fd_sc_hd__lpflow_isobufsrc_1`, one per bit. The
+power switch has no cell in either library and is in no number. The clock
+gate in front of the L1's clock is one cell in `tile_top`, which is not
+synthesized as a block, and is not counted either.
+
+### One sleep and one wake
+
+Core 0 fills its L1 with 128 lines, either all modified (128 stores) or all
+exclusive (128 loads), and idles for 500 cycles. The L1 is told to sleep,
+stays off for 2,000 cycles and is woken. The core then reads the 128 lines
+again and idles for 500 cycles. A second run does the same without the
+sleep. The switch delay is 8 cycles. The home bank of every line is on
+tile 0, the tile that is measured.
+
+Each phase is the part of the replay between two marks: both activity dumps
+start at cycle 0 and the phase is their difference. While the L1 has no
+supply its cells are counted as zero; the netlist has no supply pins, so
+the replay itself cannot show that.
+
+ASAP7, typical corner, 1.25 ns clock. With the sleep, 128 lines in M:
+
+| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |
+|---|---|---|---|---|
+| idle, 128 lines held | 500 | 0.195 | 0.051 | 0.122 |
+| flush | 1,291 | 5.897 | 1.753 | 9.516 |
+| clock off to supply off | 13 | 0.222 | 0.077 | 0.004 |
+| off | 2,000 | 0.141 | 0.000 | 0.352 |
+| wake to running | 14 | 0.268 | 0.124 | 0.005 |
+| the 128 lines read again | 910 | 6.658 | 1.665 | 7.574 |
+| idle, 128 lines held | 500 | 0.195 | 0.051 | 0.122 |
+
+Without the sleep, 128 lines in M:
+
+| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |
+|---|---|---|---|---|
+| idle, 128 lines held | 500 | 0.195 | 0.051 | 0.122 |
+| idle, where the other run sleeps | 2,000 | 0.187 | 0.047 | 0.469 |
+| the 128 lines read again | 129 | 2.121 | 1.977 | 0.342 |
+| idle, 128 lines held | 500 | 0.192 | 0.051 | 0.120 |
+
+With the sleep, 128 lines in E:
+
+| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |
+|---|---|---|---|---|
+| idle, 128 lines held | 500 | 0.195 | 0.051 | 0.122 |
+| flush | 1,035 | 5.711 | 1.775 | 7.388 |
+| clock off to supply off | 13 | 0.203 | 0.060 | 0.003 |
+| off | 2,000 | 0.141 | 0.000 | 0.352 |
+| wake to running | 14 | 0.268 | 0.124 | 0.005 |
+| the 128 lines read again | 910 | 6.486 | 1.631 | 7.378 |
+| idle, 128 lines held | 500 | 0.195 | 0.051 | 0.122 |
+
+Without the sleep, 128 lines in E:
+
+| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |
+|---|---|---|---|---|
+| idle, 128 lines held | 500 | 0.195 | 0.051 | 0.122 |
+| idle, where the other run sleeps | 2,000 | 0.187 | 0.047 | 0.469 |
+| the 128 lines read again | 129 | 2.059 | 1.918 | 0.332 |
+| idle, 128 lines held | 500 | 0.192 | 0.051 | 0.120 |
+
+The flush and the misses afterwards are nearly all of the cost, and most
+of that energy is not spent in the L1. During the flush the L1 uses
+1.75 mW of the tile's 5.90 mW; the rest is the network interface, the
+router and the home bank handling 128 evictions. Going down and coming up,
+27 cycles, is 0.01 nJ. A modified line costs more to flush than an
+exclusive one because its data goes with it: 1,291 cycles against 1,035.
+
+An L1 that is off takes 0.046 mW off an idle tile of 0.187 mW. 3.7 uW of
+that is leakage. The rest is the clock pins of the copies of the L1's
+clock gate, which exist because this flow has no clock tree (see
+[What the numbers are not](#what-the-numbers-are-not)).
+
+ASAP7, slow corner, 1.75 ns clock, with the sleep, 128 lines in M:
+
+| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |
+|---|---|---|---|---|
+| idle, 128 lines held | 500 | 0.389 | 0.077 | 0.340 |
+| flush | 1,291 | 3.565 | 1.024 | 8.054 |
+| clock off to supply off | 13 | 0.402 | 0.090 | 0.009 |
+| off | 2,000 | 0.310 | 0.000 | 1.086 |
+| wake to running | 14 | 0.428 | 0.116 | 0.010 |
+| the 128 lines read again | 910 | 3.987 | 0.974 | 6.350 |
+| idle, 128 lines held | 500 | 0.388 | 0.076 | 0.340 |
+
+At this corner the L1 leaks 50 uW, so an L1 that is off takes 0.074 mW off
+an idle tile of 0.385 mW.
+
+sky130, typical corner, 8.0 ns clock, with the sleep, 128 lines in M:
+
+| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |
+|---|---|---|---|---|
+| idle, 128 lines held | 500 | 0.798 | 0.220 | 3.193 |
+| flush | 1,291 | 27.752 | 8.450 | 286.620 |
+| clock off to supply off | 13 | 0.870 | 0.286 | 0.090 |
+| off | 2,000 | 0.565 | 0.000 | 9.046 |
+| wake to running | 14 | 1.130 | 0.549 | 0.127 |
+| the 128 lines read again | 910 | 31.262 | 8.106 | 227.588 |
+| idle, 128 lines held | 500 | 0.797 | 0.219 | 3.189 |
+
+`scripts/report.py` prints the other tables of the slow corner and of
+sky130.
+
+### Break-even idle time
+
+How long the L1 has to stay off before a sleep has paid for itself:
+
+    (energy of the run with the sleep - energy of the run without it,
+     over everything except the off time) / power saved while off
+
+Both energies are measured, phase by phase, from the tables above. "As
+measured" takes the saving as the difference between the idle tile and the
+tile with the L1 off. "Leakage only" takes the L1's leakage as the saving,
+which is what a design with a real clock tree would save. The rows with
+arrays add the L1's two arrays under the assumptions of
+[What the arrays would add](#what-the-arrays-would-add): their accesses
+during the flush and the refill to the cost, and their leakage to the
+saving. Those rows are not measurements.
+
+ASAP7, typical corner, 1.25 ns clock:
+
+| lines | what is counted | energy to sleep and come back, nJ | saved while off, uW | break-even, cycles | break-even, us |
+|---|---|---|---|---|---|
+| 128 lines in M | standard cells, as measured | 16.34 | 46.8 | 279,575 | 349 |
+| 128 lines in M | standard cells, idle L1 counted as leakage only | 16.38 | 3.7 | 3,538,259 | 4,423 |
+| 128 lines in M | as measured, plus arrays at 0.027 pJ per access, 1.3 uW each | 16.44 | 49.4 | 266,488 | 333 |
+| 128 lines in M | as measured, plus arrays at 0.27 pJ per access, 13.0 uW each | 17.35 | 72.8 | 190,791 | 238 |
+| 128 lines in M | as measured, plus arrays at 2.69 pJ per access, 129.0 uW each | 26.42 | 304.8 | 69,344 | 87 |
+| 128 lines in E | standard cells, as measured | 14.07 | 46.7 | 240,844 | 301 |
+| 128 lines in E | standard cells, idle L1 counted as leakage only | 14.11 | 3.7 | 3,061,421 | 3,827 |
+| 128 lines in E | as measured, plus arrays at 0.027 pJ per access, 1.3 uW each | 14.16 | 49.3 | 229,613 | 287 |
+| 128 lines in E | as measured, plus arrays at 0.27 pJ per access, 13.0 uW each | 14.97 | 72.7 | 164,664 | 206 |
+| 128 lines in E | as measured, plus arrays at 2.69 pJ per access, 129.0 uW each | 23.04 | 304.7 | 60,492 | 76 |
+
+ASAP7, slow corner, 1.75 ns clock:
+
+| lines | what is counted | energy to sleep and come back, nJ | saved while off, uW | break-even, cycles | break-even, us |
+|---|---|---|---|---|---|
+| 128 lines in M | standard cells, as measured | 12.85 | 74.3 | 98,798 | 173 |
+| 128 lines in M | standard cells, idle L1 counted as leakage only | 12.88 | 50.3 | 146,397 | 256 |
+| 128 lines in M | as measured, plus arrays at 0.027 pJ per access, 1.3 uW each | 12.95 | 76.9 | 96,224 | 168 |
+| 128 lines in M | as measured, plus arrays at 0.27 pJ per access, 13.0 uW each | 13.88 | 100.3 | 79,061 | 138 |
+| 128 lines in M | as measured, plus arrays at 2.69 pJ per access, 129.0 uW each | 23.11 | 332.3 | 39,739 | 70 |
+| 128 lines in E | standard cells, as measured | 11.06 | 73.9 | 85,468 | 150 |
+| 128 lines in E | standard cells, idle L1 counted as leakage only | 11.09 | 49.9 | 127,029 | 222 |
+| 128 lines in E | as measured, plus arrays at 0.027 pJ per access, 1.3 uW each | 11.15 | 76.5 | 83,247 | 146 |
+| 128 lines in E | as measured, plus arrays at 0.27 pJ per access, 13.0 uW each | 11.97 | 99.9 | 68,466 | 120 |
+| 128 lines in E | as measured, plus arrays at 2.69 pJ per access, 129.0 uW each | 20.18 | 331.9 | 34,740 | 61 |
+
+sky130, typical corner, 8.0 ns clock:
+
+| lines | what is counted | energy to sleep and come back, nJ | saved while off, uW | break-even, cycles | break-even, us |
+|---|---|---|---|---|---|
+| 128 lines in M | standard cells, as measured | 493.25 | 197.2 | 312,722 | 2,502 |
+| 128 lines in M | standard cells, idle L1 counted as leakage only | 494.50 | 0.1 | 467,530,796 | 3,740,246 |
+| 128 lines in E | standard cells, as measured | 428.75 | 197.2 | 271,831 | 2,175 |
+| 128 lines in E | standard cells, idle L1 counted as leakage only | 430.01 | 0.1 | 400,570,880 | 3,204,567 |
+
+The longest idle period in any workload is 100,000 cycles, the last gap of
+the burst workload. At the ASAP7 typical corner the break-even is 279,575
+cycles as measured and 3.5 million with leakage only, so on these workloads
+switching the L1 off never pays. At the slow corner the measured
+break-even, 98,798 cycles, is just under the longest gap, and the saving
+over that gap is about nothing. On sky130 the L1's cells leak 0.1 uW and
+the leakage-only break-even is 3.7 seconds.
+
+Only the top of the array sweep brings the typical corner under the longest
+gap (69,344 cycles), and that row is a placeholder number for arrays I do
+not have a model of.
+
+### Cycles to sleep and to wake
+
+From `tb/tests/test_power_gating.py`. Here the 128 lines are spread over
+the banks of the other tiles, so the flush is slower than in the power
+runs above, where every line's home is on the same tile. The switch delay
+is 2 cycles in the first table and 3 in the third.
+
+| the L1 holds | flush, cycles | drain, cycles | sleep request to off, cycles | first load after waking, cycles |
+|---|---|---|---|---|
+| nothing | 130 |  | 140 |  |
+| 128 lines in S | 698 | 21 | 728 | 31 |
+| 128 lines in E | 1,274 | 21 | 1,304 | 44 |
+| 128 lines in M | 1,530 | 24 | 1,563 | 44 |
+
+| switch delay, cycles | core request to RUN, cycles | core request to response, cycles | the same miss awake, cycles |
+|---|---|---|---|
+| 0 | 5 | 40 | 35 |
+| 2 | 7 | 42 | 35 |
+| 8 | 13 | 48 | 35 |
+| 32 | 37 | 72 | 35 |
+| 128 | 133 | 168 | 35 |
+| 255 | 260 | 295 | 35 |
+
+| a load arrives in | `RUN` | `QUIESCE` | `FLUSH` | `DRAIN` | `CLK_OFF` | `ISO_ON` | `RST_ON` | `SW_OFF` | `OFF` | `SW_ON` | `CLK_ON` | `RST_OFF` | `ISO_OFF` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| cycles to its response | 2 | 2 | 3 | 53 | 43 | 42 | 41 | 40 | 35 | 34 | 29 | 28 | 27 |
+
+The walk is 2 cycles per set, 130 cycles for an empty cache. A shared line
+adds 4.4 cycles, an exclusive one 9 and a modified one 11 with the home
+bank on another tile; 7 and 9 with the bank on the same tile.
+
+Waking takes 5 cycles and the switch. A request that finds the L1 off
+waits for that and then misses, because the L1 is empty. A request that
+arrives during the flush is served: the L1 is still a cache, and the
+controller goes back to `RUN`. The worst state to arrive in is `DRAIN`,
+just before the point of no return: the request waits for the whole way
+down and the whole way up.
 
 ## Versions
 
@@ -583,6 +941,7 @@ The commit each set of results was measured at.
 
 | | commit |
 |---|---|
+| v6 | `3b2c798` |
 | v5 | `4b4bd9f` |
 | v4*, v4 power | `4252ec0` |
 | v4 | `556bd42` |

@@ -1,0 +1,93 @@
+{
+  "top": "l1_cache",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 34914,
+  "flops": 6098,
+  "area_um2": 4664.03994,
+  "fanout_buffers": 380,
+  "clockgate_min_flops": 8,
+  "max_clock_loads": 32,
+  "clock_gates": 256,
+  "flops_by_gate_depth": {
+    "1": 948,
+    "2": 5150
+  },
+  "root_gate_only": {
+    "state_q": 512,
+    "u_mshr.mshr_q": 164,
+    "row_tag_q": 105,
+    "plru_q": 64,
+    "s2_wdata_q": 32,
+    "row_state_q": 24,
+    "s2_set_q": 6,
+    "s2_be_q": 4,
+    "u_vn0_out.count_q": 3,
+    "s2_word_q": 3,
+    "vn1_fsm_q": 2,
+    "wb_valid_q": 2,
+    "u_retire_arb.ptr_q": 2,
+    "u_vn0_out.rd_ptr_q": 2,
+    "u_vn0_out.wr_ptr_q": 2,
+    "u_vn2_out.count_q": 2,
+    "s1_op_q": 2,
+    "u_vn2_out.rd_ptr_q": 1,
+    "u_vn2_out.wr_ptr_q": 1,
+    "vn1_buf_valid_q": 1,
+    "vn1_send_ack_q": 1,
+    "vn1_send_dir_q": 1,
+    "vn1_send_req_q": 1,
+    "vn2_valid_q": 1,
+    "s2_wr_q": 1,
+    "s1_valid_q": 1,
+    "s2_way_q": 1,
+    "s1_flush_q": 1,
+    "row_plru_q": 1,
+    "core_resp_valid_o": 1,
+    "fb_valid_q": 1,
+    "fl_done_q": 1,
+    "head_valid_q": 1,
+    "nx_valid_q": 1
+  },
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 1.1113,
+  "critical_path": {
+    "start": "core_addr_i[12]",
+    "end": "row_tag_q[1]_$_DFF_PN0__Q_19",
+    "levels": 17,
+    "clock_gate_enable": {
+      "slack_ns": 0.0918,
+      "start": "s1_addr_q_$_DFF_PN0__Q"
+    }
+  },
+  "fmax_mhz": 899.8,
+  "worst_stage_ns": 0.0951,
+  "worst_stage_fanout": 16,
+  "yosys_version": "0.70",
+  "yosys_seconds": 257.6,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "syn/out/v6/l1_cache.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 1.1113,
+      "cells": 34914,
+      "area_um2": 4664.03994
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 1.1626,
+      "cells": 34914,
+      "area_um2": 4661.648819999999
+    }
+  ],
+  "corners": {
+    "tt": 1.1113,
+    "ss": 1.6675
+  }
+}

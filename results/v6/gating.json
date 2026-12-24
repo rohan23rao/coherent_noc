@@ -1,0 +1,122 @@
+{
+ "test_gating_back_to_back": {
+  "cycles": 21684,
+  "ops": 6000,
+  "stopped": {
+   "dir": 36288,
+   "l1": 6961,
+   "nic": 9936,
+   "router": 4908
+  },
+  "stopped_share": {
+   "dir": 0.4184,
+   "l1": 0.0803,
+   "nic": 0.1146,
+   "router": 0.0566
+  },
+  "woken": {
+   "dir": {
+    "mem_resp_valid_i": 16,
+    "vn0_valid_i": 3170,
+    "vn2_valid_i": 354
+   },
+   "l1": {
+    "core_req_valid_i": 4,
+    "vn1_valid_i": 211,
+    "vn2_valid_i": 556
+   },
+   "nic": {
+    "credit_valid_i": 6900,
+    "dir_vn1_valid_i": 1489,
+    "dir_vn2_valid_i": 1262,
+    "flit_valid_i": 5292,
+    "l1_vn0_valid_i": 3301,
+    "l1_vn2_valid_i": 3999
+   },
+   "router": {
+    "credit_valid_i": 6620,
+    "flit_valid_i": 5977
+   }
+  }
+ },
+ "test_gating_bursts": {
+  "cycles": 18952,
+  "ops": 3205,
+  "stopped": {
+   "dir": 46202,
+   "l1": 34995,
+   "nic": 29110,
+   "router": 22266
+  },
+  "stopped_share": {
+   "dir": 0.6095,
+   "l1": 0.4616,
+   "nic": 0.384,
+   "router": 0.2937
+  },
+  "woken": {
+   "dir": {
+    "mem_resp_valid_i": 625,
+    "vn0_valid_i": 3538,
+    "vn2_valid_i": 175
+   },
+   "l1": {
+    "core_req_valid_i": 156,
+    "vn1_valid_i": 371,
+    "vn2_valid_i": 638
+   },
+   "nic": {
+    "credit_valid_i": 5254,
+    "dir_vn1_valid_i": 978,
+    "dir_vn2_valid_i": 1069,
+    "flit_valid_i": 4013,
+    "l1_vn0_valid_i": 1968,
+    "l1_vn2_valid_i": 991
+   },
+   "router": {
+    "credit_valid_i": 7872,
+    "flit_valid_i": 6710
+   }
+  }
+ },
+ "test_gating_single_ops": {
+  "cycles": 23082,
+  "ops": 320,
+  "stopped": {
+   "dir": 88741,
+   "l1": 88284,
+   "nic": 83930,
+   "router": 81230
+  },
+  "stopped_share": {
+   "dir": 0.9611,
+   "l1": 0.9562,
+   "nic": 0.909,
+   "router": 0.8798
+  },
+  "woken": {
+   "dir": {
+    "mem_resp_valid_i": 24,
+    "vn0_valid_i": 481,
+    "vn2_valid_i": 37
+   },
+   "l1": {
+    "core_req_valid_i": 320,
+    "vn1_valid_i": 290,
+    "vn2_valid_i": 286
+   },
+   "nic": {
+    "credit_valid_i": 1345,
+    "dir_vn1_valid_i": 246,
+    "dir_vn2_valid_i": 213,
+    "flit_valid_i": 984,
+    "l1_vn0_valid_i": 787,
+    "l1_vn2_valid_i": 190
+   },
+   "router": {
+    "credit_valid_i": 2648,
+    "flit_valid_i": 2169
+   }
+  }
+ }
+}

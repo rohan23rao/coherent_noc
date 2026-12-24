@@ -1,0 +1,12 @@
+{
+ "cell_types": {
+  "sky130_fd_sc_hd__lpflow_isobufsrc_1": 691
+ },
+ "cells": 691,
+ "delay_ns": {
+  "tt": 0.1004
+ },
+ "pdk": "sky130",
+ "top": "l1_iso",
+ "yosys_version": "0.70"
+}

@@ -1,0 +1,61 @@
+{
+  "top": "pwr_ctrl",
+  "pdk": "sky130",
+  "corner": "tt",
+  "target_ps": 2500.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 65,
+  "flops": 10,
+  "area_um2": 578.0544,
+  "fanout_buffers": 0,
+  "clockgate_min_flops": 8,
+  "max_clock_loads": 32,
+  "clock_gates": 0,
+  "flops_by_gate_depth": {
+    "0": 10
+  },
+  "root_gate_only": {
+    "state_q": 4,
+    "clk_en_q": 1,
+    "flush_q": 1,
+    "iso_q": 1,
+    "l1_rst_q": 1,
+    "quiesce_q": 1,
+    "sw_en_q": 1
+  },
+  "sram_clk_to_q_ps": 1200,
+  "sram_setup_ps": 300,
+  "min_period_ns": 2.4512,
+  "critical_path": {
+    "start": "wake_i",
+    "end": "state_q_$_DFFE_PN0P__Q",
+    "levels": 7,
+    "clock_gate_enable": null
+  },
+  "fmax_mhz": 408.0,
+  "worst_stage_ns": 0.3475,
+  "worst_stage_fanout": 1,
+  "yosys_version": "0.70",
+  "yosys_seconds": 3.6,
+  "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "outdir": "syn/out/v6/pwr_ctrl.sky130.tt",
+  "tried": [
+    {
+      "target_ps": 2500.0,
+      "critical_path_ns": 2.4512,
+      "cells": 65,
+      "area_um2": 578.0544
+    },
+    {
+      "target_ps": 8000.0,
+      "critical_path_ns": 2.4512,
+      "cells": 65,
+      "area_um2": 578.0544
+    }
+  ],
+  "corners": {
+    "tt": 2.4512
+  }
+}

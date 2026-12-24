@@ -1,0 +1,76 @@
+{
+ "empty": {
+  "down_cycles": 140,
+  "flush_cycles": 130,
+  "sw_delay": 2,
+  "wake_cycles": 7
+ },
+ "full_E": {
+  "down_cycles": 1304,
+  "drain_cycles": 21,
+  "first_load_after_wake_cycles": 44,
+  "flush_cycles": 1274,
+  "lines": 128
+ },
+ "full_M": {
+  "down_cycles": 1563,
+  "drain_cycles": 24,
+  "first_load_after_wake_cycles": 44,
+  "flush_cycles": 1530,
+  "lines": 128
+ },
+ "full_S": {
+  "down_cycles": 728,
+  "drain_cycles": 21,
+  "first_load_after_wake_cycles": 31,
+  "flush_cycles": 698,
+  "lines": 128
+ },
+ "request_latency_by_state": {
+  "CLK_OFF": 43,
+  "CLK_ON": 29,
+  "DRAIN": 53,
+  "FLUSH": 3,
+  "ISO_OFF": 27,
+  "ISO_ON": 42,
+  "OFF": 35,
+  "QUIESCE": 2,
+  "RST_OFF": 28,
+  "RST_ON": 41,
+  "RUN": 2,
+  "SW_OFF": 40,
+  "SW_ON": 34
+ },
+ "wake_latency": {
+  "0": {
+   "same_miss_awake_cycles": 35,
+   "wake_to_response_cycles": 40,
+   "wake_to_run_cycles": 5
+  },
+  "2": {
+   "same_miss_awake_cycles": 35,
+   "wake_to_response_cycles": 42,
+   "wake_to_run_cycles": 7
+  },
+  "8": {
+   "same_miss_awake_cycles": 35,
+   "wake_to_response_cycles": 48,
+   "wake_to_run_cycles": 13
+  },
+  "32": {
+   "same_miss_awake_cycles": 35,
+   "wake_to_response_cycles": 72,
+   "wake_to_run_cycles": 37
+  },
+  "128": {
+   "same_miss_awake_cycles": 35,
+   "wake_to_response_cycles": 168,
+   "wake_to_run_cycles": 133
+  },
+  "255": {
+   "same_miss_awake_cycles": 35,
+   "wake_to_response_cycles": 295,
+   "wake_to_run_cycles": 260
+  }
+ }
+}
