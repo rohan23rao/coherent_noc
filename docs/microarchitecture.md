@@ -1,6 +1,6 @@
 # Microarchitecture
 
-Block by block, as of v5. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
+Block by block, as of v6. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
 
 ## Tile
 
@@ -140,6 +140,40 @@ that is mid-transaction waits at the head of the request queue.
 
 When a set is full the directory recalls the victim from the L1s that hold
 it, writes it back to memory if it was dirty, and then reuses the way.
+
+## Power domains
+
+![power domains](img/power_domains.png)
+
+The L1 is a switched power domain, `PD_L1`. The rest of the tile and the
+router are always on, `PD_AON`: the bank is the directory and the L2 for a
+quarter of all addresses, and the network interface and the router carry
+other tiles' messages. What power gating adds to a tile is in `tile_top`,
+on the always-on side:
+
+| module | what it is |
+|---|---|
+| `pwr_ctrl` | the controller: 13 states, 10 flops. Every control it drives is a flop and one changes per step |
+| `clk_gate u_l1_clk_gate` | stops the L1's clock from outside the L1 |
+| `l1_iso` | one clamp per bit on every output of the L1, 691 bits, all to 0 |
+| `pwr_switch_model` | simulation only: the switch's acknowledge, a programmable number of cycles after its enable |
+| `pwr_off_model` | simulation only: random values on the L1's outputs while it has no supply |
+
+Every signal that leaves `PD_L1` is a port of `l1_cache` and goes through
+`l1_iso` and nowhere else. The L1's clock, reset, clamp enable and switch
+enable all come from flops in `pwr_ctrl`.
+
+The L1 has three inputs and three outputs for this. `quiesce_i` stops it
+taking core requests. `flush_i` starts a walker that evicts every line: it
+takes the head of the core pipeline, steps through the 64 sets, and for
+each valid way uses the eviction path a miss uses to make room, with the
+same messages and the same MSHR. It adds 2 flops. `quiet_o` says no core
+request is in flight, `flush_done_o` that the walk is over, and `idle_o`
+that nothing at all is left: no MSHR, no queued message, nothing arriving.
+
+`PWR_GATE_EN = 0` builds the tile without the controller, the gate and the
+clamps. The order of the steps, the reasons for it and the argument that
+no message can reach an L1 that is off are in [power.md](power.md).
 
 ## Clocks
 

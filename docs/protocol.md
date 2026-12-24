@@ -148,6 +148,20 @@ eviction and the forward would find state I, which is a blank cell.
 Nothing is ordered across networks or across senders. Most of the races below
 come from that.
 
+## Switching an L1 off
+
+No message type was added for power gating. Before a tile's L1 loses its
+supply it evicts every line with the PutS, PutE and PutM it already had,
+and waits for every Put-Ack. To the home banks and to the other tiles a
+cache that is going to sleep looks like a cache that is short of space.
+Forwards, invalidations and recalls that cross with those evictions are
+races R3, R4, R5, R9 and R11 above and are handled by the same states.
+
+After the last Put-Ack no directory entry names the tile, so no forward,
+invalidation or recall can be sent to it, and it has no request of its own
+outstanding, so no response can either. The argument is in
+[power.md](power.md#why-no-message-can-reach-an-l1-that-is-off).
+
 ## Races
 
 Each has a test `test_rN_...` in `tb/tests/test_races.py` that forces the
