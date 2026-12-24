@@ -12,7 +12,9 @@
 
 module noc_top
   import coh_pkg::*;
-(
+#(
+  parameter bit CLK_GATE_EN = 1'b1
+) (
   input  logic                                        clk,
   input  logic                                        rst_n,
 
@@ -46,8 +48,9 @@ module noc_top
 
   for (genvar t = 0; t < int'(NUM_TILES); t++) begin : gen_router
     router #(
-      .MY_X (t % MESH_X),
-      .MY_Y (t / MESH_X)
+      .MY_X        (t % MESH_X),
+      .MY_Y        (t / MESH_X),
+      .CLK_GATE_EN (CLK_GATE_EN)
     ) u_router (
       .clk            (clk),
       .rst_n          (rst_n),

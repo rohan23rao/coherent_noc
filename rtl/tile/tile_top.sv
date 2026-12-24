@@ -15,7 +15,8 @@ module tile_top
   parameter int unsigned MEM_LAT   = 8,
   parameter bit          ENABLE_E  = 1'b1,
   parameter int unsigned TBE_TO    = TBE_TIMEOUT,
-  parameter int unsigned MSHR_TO   = MSHR_TIMEOUT
+  parameter int unsigned MSHR_TO   = MSHR_TIMEOUT,
+  parameter bit          CLK_GATE_EN = 1'b1
 ) (
   input  logic                      clk,
   input  logic                      rst_n,
@@ -78,7 +79,7 @@ module tile_top
   logic     d_vn0_iv,  d_vn0_ir;   coh_msg_t d_vn0_im;
   logic     d_vn2_iv,  d_vn2_ir;   coh_msg_t d_vn2_im;
 
-  l1_cache #(.MSHR_TO (MSHR_TO)) u_l1 (
+  l1_cache #(.MSHR_TO (MSHR_TO), .CLK_GATE_EN (CLK_GATE_EN)) u_l1 (
     .clk (clk), .rst_n (rst_n), .tile_id_i (TILE_ID_W'(TILE_ID)),
     .core_req_valid_i (core_req_valid_i), .core_req_ready_o (core_req_ready_o),
     .core_op_i (core_op_i), .core_addr_i (core_addr_i),
@@ -99,7 +100,7 @@ module tile_top
   logic [LINE_W-1:0]      mem_wd, mem_rd;
 
   dir_ctrl #(.BANK_ID (TILE_ID), .ENABLE_E (ENABLE_E),
-             .TBE_TIMEOUT_P (TBE_TO)) u_dir (
+             .TBE_TIMEOUT_P (TBE_TO), .CLK_GATE_EN (CLK_GATE_EN)) u_dir (
     .clk (clk), .rst_n (rst_n),
     .vn0_valid_i (d_vn0_iv), .vn0_ready_o (d_vn0_ir), .vn0_msg_i (d_vn0_im),
     .vn2_valid_i (d_vn2_iv), .vn2_ready_o (d_vn2_ir), .vn2_msg_i (d_vn2_im),
@@ -143,7 +144,7 @@ module tile_top
     .out_valid_o (d_vn2_v), .out_ready_i (d_vn2_r), .out_msg_o (d_vn2_m)
   );
 
-  tile_nic #(.TILE_ID (TILE_ID)) u_nic (
+  tile_nic #(.TILE_ID (TILE_ID), .CLK_GATE_EN (CLK_GATE_EN)) u_nic (
     .clk (clk), .rst_n (rst_n),
     .l1_vn0_valid_i (l1_vn0_v), .l1_vn0_ready_o (l1_vn0_r), .l1_vn0_msg_i (l1_vn0_m),
     .l1_vn2_valid_i (l1_vn2_v), .l1_vn2_ready_o (l1_vn2_r), .l1_vn2_msg_i (l1_vn2_m),

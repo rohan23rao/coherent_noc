@@ -12,7 +12,9 @@ module system_top
   parameter bit          ENABLE_E    = 1'b1,
   parameter int unsigned TBE_TO      = TBE_TIMEOUT,
   parameter int unsigned MSHR_TO     = MSHR_TIMEOUT,
-  parameter int unsigned CYCLE_CNT_W = 48
+  parameter int unsigned CYCLE_CNT_W = 48,
+  // 0 leaves every clock free-running; the result is the same cycle for cycle
+  parameter bit          CLK_GATE_EN = 1'b1
 ) (
   input  logic                                     clk,
   input  logic                                     arst_n,
@@ -77,7 +79,8 @@ module system_top
       .MEM_LAT   (MEM_LAT),
       .ENABLE_E  (ENABLE_E),
       .TBE_TO    (TBE_TO),
-      .MSHR_TO   (MSHR_TO)
+      .MSHR_TO   (MSHR_TO),
+      .CLK_GATE_EN (CLK_GATE_EN)
     ) u_tile (
       .clk (clk), .rst_n (rst_n),
       .core_req_valid_i (core_req_valid_i[t]),
@@ -114,7 +117,7 @@ module system_top
     );
   end
 
-  noc_top u_noc (
+  noc_top #(.CLK_GATE_EN (CLK_GATE_EN)) u_noc (
     .clk (clk), .rst_n (rst_n),
     .inject_valid_i         (inj_valid),
     .inject_flit_i          (inj_flit),
