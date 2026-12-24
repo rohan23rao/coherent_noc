@@ -1,0 +1,43 @@
+# Power intent of the whole design. IEEE 1801-2015 (UPF 3.0). Scope: system_top.
+#
+# The mesh, the reset synchroniser and the memory model's interface are always
+# on. Each tile brings its own intent: an always-on part and a switched L1.
+# The four L1 switches are independent. A tile's routers and banks keep
+# running for the other tiles whatever its own L1 does, so every one of the
+# 16 combinations is legal.
+
+upf_version 3.0
+
+create_supply_port VDD -direction in
+create_supply_port VSS -direction in
+create_supply_net  VDD
+create_supply_net  VSS
+connect_supply_net VDD -ports VDD
+connect_supply_net VSS -ports VSS
+
+create_supply_set SS_TOP -function {power VDD} -function {ground VSS}
+create_power_domain PD_TOP -include_scope -supply {primary SS_TOP}
+
+load_upf upf/tile.upf -scope gen_tile[0].u_tile
+load_upf upf/tile.upf -scope gen_tile[1].u_tile
+load_upf upf/tile.upf -scope gen_tile[2].u_tile
+load_upf upf/tile.upf -scope gen_tile[3].u_tile
+
+connect_supply_net VDD -ports {gen_tile[0].u_tile/VDD gen_tile[1].u_tile/VDD \
+                               gen_tile[2].u_tile/VDD gen_tile[3].u_tile/VDD}
+connect_supply_net VSS -ports {gen_tile[0].u_tile/VSS gen_tile[1].u_tile/VSS \
+                               gen_tile[2].u_tile/VSS gen_tile[3].u_tile/VSS}
+
+add_power_state -supply SS_TOP \
+  -state {ON -supply_expr {power == {FULL_ON 0.70} && ground == {FULL_ON 0.0}}}
+
+# One state of the system for each set of L1s that is off. With the top
+# supply on, each tile is in TILE_RUN or TILE_L1_OFF and no pair of tiles
+# constrains each other, so the state table is the product: 2^4 = 16 states.
+# Written as one expression per tile instead of 16 lines.
+add_power_state -domain PD_TOP \
+  -state {SYS_ON -logic_expr {SS_TOP == ON && \
+     (gen_tile[0].u_tile/PD_AON == TILE_RUN || gen_tile[0].u_tile/PD_AON == TILE_L1_OFF) && \
+     (gen_tile[1].u_tile/PD_AON == TILE_RUN || gen_tile[1].u_tile/PD_AON == TILE_L1_OFF) && \
+     (gen_tile[2].u_tile/PD_AON == TILE_RUN || gen_tile[2].u_tile/PD_AON == TILE_L1_OFF) && \
+     (gen_tile[3].u_tile/PD_AON == TILE_RUN || gen_tile[3].u_tile/PD_AON == TILE_L1_OFF)}}

@@ -1,0 +1,161 @@
+# Power intent of one tile. IEEE 1801-2015 (UPF 3.0). Scope: tile_top.
+#
+# Two domains. PD_AON holds everything that has to answer while the core
+# sleeps: the directory bank and its L2 slice, the network interface, the
+# message holds, the power controller and the isolation cells. PD_L1 holds
+# the private L1, u_l1, and nothing else. The router is a sibling of the tile
+# and always on; see system.upf.
+#
+# One voltage. Both domains run from the same 0.70 V rail (the ASAP7 typical
+# corner used in the reports), so there are no level shifters.
+#
+# Nothing is retained. The L1 gives every line back before it is switched off
+# and comes back through reset with every line invalid; docs/power.md says
+# why that is enough.
+#
+# Checked with scripts/check_upf.py against the RTL. No commercial low-power
+# checker has read this file.
+
+upf_version 3.0
+
+# ---- supplies ---------------------------------------------------------------
+create_supply_port VDD -direction in
+create_supply_port VSS -direction in
+create_supply_net  VDD
+create_supply_net  VSS
+create_supply_net  VDD_L1
+connect_supply_net VDD -ports VDD
+connect_supply_net VSS -ports VSS
+
+create_supply_set SS_AON -function {power VDD}    -function {ground VSS}
+create_supply_set SS_L1  -function {power VDD_L1} -function {ground VSS}
+
+# ---- domains ----------------------------------------------------------------
+create_power_domain PD_AON -include_scope -supply {primary SS_AON}
+create_power_domain PD_L1  -elements {u_l1} -supply {primary SS_L1}
+
+# ---- the switch -------------------------------------------------------------
+# A header between VDD and VDD_L1. The controller drives the enable and waits
+# for the acknowledge in both directions. The acknowledge is the end of the
+# switch's own daisy chain: the switches turn on one after another so that the
+# rush current into the empty rail stays small, and the last one reports. The
+# RTL model stands in for that chain with a delay (rtl/pwr/pwr_switch_model.sv).
+create_power_switch SW_L1 \
+  -domain             PD_L1 \
+  -input_supply_port  {vin  VDD} \
+  -output_supply_port {vout VDD_L1} \
+  -control_port       {en   l1_sw_en_o} \
+  -ack_port           {ack  l1_sw_ack_i {en}} \
+  -on_state           {on  vin {en}} \
+  -off_state          {off {!en}}
+
+# ---- isolation --------------------------------------------------------------
+# Every output of u_l1 is clamped while its supply is off. The cells sit in
+# the parent, PD_AON, and run from the always-on supply. The enable is a
+# register of the controller.
+#
+# The same clamps exist in the RTL as one module, u_l1_iso (rtl/pwr/l1_iso.sv),
+# because the simulator and the synthesis flow I have do not read UPF. A flow
+# that does must not get both: compile the RTL with UPF_ISOLATION defined and
+# the tile leaves u_l1_iso out, so the cells come from these strategies alone.
+# scripts/check_upf.py compares each clamp value here with what u_l1_iso does.
+#
+# One strategy per output, so that each clamp value stands next to its reason.
+
+set_isolation ISO_core_req_ready -domain PD_L1 -elements {u_l1/core_req_ready_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: not ready. A 1 would take a core request into a cache that cannot hold it.
+
+set_isolation ISO_core_resp_valid -domain PD_L1 -elements {u_l1/core_resp_valid_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: no response. A 1 would hand the core data for a request it never made.
+
+set_isolation ISO_core_resp_payload -domain PD_L1 \
+  -elements {u_l1/core_resp_tag_o u_l1/core_resp_rdata_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: any constant would do, valid is already 0. A floating input burns
+# crowbar current in the always-on gates it drives, so it is still clamped.
+
+set_isolation ISO_vn0_valid -domain PD_L1 -elements {u_l1/vn0_valid_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: no request. A 1 would put a GetS, GetM or Put with a random address on
+# the network and a directory would act on it.
+
+set_isolation ISO_vn0_msg -domain PD_L1 -elements {u_l1/vn0_msg_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: payload behind a valid of 0, clamped for the same reason as the core's.
+
+set_isolation ISO_vn1_ready -domain PD_L1 -elements {u_l1/vn1_ready_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: not ready. A 1 would let the network interface hand a forward to a dead
+# cache; the forward would be gone and its requester would wait for ever. No
+# forward can be on its way to a flushed cache, but if that argument were
+# ever wrong, 0 turns a lost message into a stuck one that an assertion sees.
+
+set_isolation ISO_vn2_ready -domain PD_L1 -elements {u_l1/vn2_ready_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: not ready, as for vn1_ready.
+
+set_isolation ISO_vn2_valid -domain PD_L1 -elements {u_l1/vn2_valid_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: no response. A 1 would send Data or an Inv-Ack nobody asked for; a
+# requester counting acks would miscount.
+
+set_isolation ISO_vn2_msg -domain PD_L1 -elements {u_l1/vn2_msg_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: payload behind a valid of 0.
+
+set_isolation ISO_status -domain PD_L1 \
+  -elements {u_l1/quiet_o u_l1/flush_done_o u_l1/idle_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: not quiet, not flushed, not idle. The controller reads these only before
+# the clock stops, but 0 is the value that can never move it forward.
+
+set_isolation ISO_debug -domain PD_L1 \
+  -elements {u_l1/dbg_state_o u_l1/dbg_tag_o u_l1/dbg_mshr_valid_o} \
+  -clamp_value 0 -isolation_signal gen_pwr.u_pwr/iso_q -isolation_sense high \
+  -location parent -isolation_supply SS_AON
+# 0: state I and no MSHR, which is what a flushed cache holds. These ports are
+# for simulation; the single-writer check reads line states through them.
+
+# ---- what controls the domain -------------------------------------------------
+# All of it is a register of the controller in PD_AON, or made from one there:
+#   switch enable     gen_pwr.u_pwr/sw_en_q     (port l1_sw_en_o)
+#   isolation enable  gen_pwr.u_pwr/iso_q
+#   reset             gen_pwr.u_pwr/l1_rst_q    (with the tile's rst_n)
+#   clock enable      gen_pwr.u_pwr/clk_en_q    (gate gen_pwr.u_l1_clk_gate)
+# scripts/check_upf.py traces the drivers in the netlist and fails if one of
+# them is inside u_l1.
+
+# ---- power states -----------------------------------------------------------
+add_power_state -supply SS_AON \
+  -state {ON  -supply_expr {power == {FULL_ON 0.70} && ground == {FULL_ON 0.0}}}
+add_power_state -supply SS_L1 \
+  -state {ON  -supply_expr {power == {FULL_ON 0.70} && ground == {FULL_ON 0.0}}} \
+  -state {OFF -supply_expr {power == OFF && ground == {FULL_ON 0.0}}}
+
+add_power_state -domain PD_AON \
+  -state {AON_ON -logic_expr {SS_AON == ON}}
+add_power_state -domain PD_L1 \
+  -state {L1_RUN -logic_expr {SS_L1 == ON}} \
+  -state {L1_OFF -logic_expr {SS_L1 == OFF}}
+
+# The legal combinations for a tile. The always-on domain off is the whole
+# chip off, which this file does not describe; PD_AON off with PD_L1 on does
+# not exist, because the L1's supply comes through a switch from VDD.
+#   TILE_RUN    PD_AON on, PD_L1 on    controller states RUN to RST_ON and
+#                                      CLK_ON to ISO_OFF
+#   TILE_L1_OFF PD_AON on, PD_L1 off   controller states SW_OFF, OFF, SW_ON
+add_power_state -domain PD_AON -update \
+  -state {TILE_RUN    -logic_expr {PD_AON == AON_ON && PD_L1 == L1_RUN}} \
+  -state {TILE_L1_OFF -logic_expr {PD_AON == AON_ON && PD_L1 == L1_OFF}}
