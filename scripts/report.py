@@ -26,7 +26,8 @@ BLOCKS = [("l1_cache", "L1 cache"), ("dir_ctrl", "L2 + directory"),
           ("router", "router"), ("tile_nic", "NIC")]
 # What power gating adds to a tile, always on. Counted in the tile's power
 # and cells from the version that has them.
-PWR_BLOCKS = [("pwr_ctrl", "power controller"), ("l1_iso", "isolation clamps")]
+PWR_BLOCKS = [("pwr_ctrl", "power controller"), ("l1_iso", "isolation clamps"),
+              ("sleep_policy", "sleep policy")]
 STAGES = [("l1_request", "L1 request"), ("network_request", "network, request"),
           ("directory", "directory"), ("network_response", "network, response"),
           ("l1_fill", "L1 fill")]
@@ -58,7 +59,7 @@ def versions():
 
 def load():
     """{version: {"bench": ..., "synth": {(block, pdk, corner): summary}}}"""
-    out, carried = {}, {}
+    out, carried, clamps = {}, {}, {}
     for v in versions():
         d = os.path.join(ROOT, "results", v)
         with open(os.path.join(d, "bench.json")) as f:
@@ -73,16 +74,18 @@ def load():
             failed = set(open(fp).read().split())
             for k in [k for k in carried if k[0] in failed]:
                 del carried[k]
-        clamps = {}
+        # the clamps carry over like a block that was not synthesized again
         for p in glob.glob(os.path.join(d, "clamps.*.json")):
             with open(p) as f:
                 clamps[os.path.basename(p).split(".")[1]] = json.load(f)
-        sleep = None
-        if os.path.exists(os.path.join(d, "sleep.json")):
-            with open(os.path.join(d, "sleep.json")) as f:
-                sleep = json.load(f)
+        extra = {}
+        for name in ("sleep", "policy"):
+            if os.path.exists(os.path.join(d, name + ".json")):
+                with open(os.path.join(d, name + ".json")) as f:
+                    extra[name] = json.load(f)
         out[v] = {"bench": bench, "synth": dict(carried), "failed": failed,
-                  "clamps": clamps, "sleep": sleep}
+                  "clamps": dict(clamps), "sleep": extra.get("sleep"),
+                  "policy": extra.get("policy")}
         # the same RTL with the yosys the later versions use: a row of its
         # own, and the starting point for what carries over from here
         again = glob.glob(os.path.join(d, "power", "synth", "*.json"))
@@ -94,7 +97,8 @@ def load():
                     carried[(block, pdk, corner)] = dict(json.load(f),
                                                          version=RESYNTH)
             out[RESYNTH] = {"bench": bench, "synth": dict(carried),
-                            "failed": set(), "clamps": {}, "sleep": None}
+                            "failed": set(), "clamps": {}, "sleep": None,
+                            "policy": None}
     return out
 
 
@@ -437,6 +441,192 @@ def break_even_table(pw, v, pdk="asap7", corner="tt"):
     return ok
 
 
+# The burst workload under each sleep policy.
+POLICY_RUNS = [("bursty", "never sleep"),
+               ("bursty_t1k", "timeout, 1,000 cycles"),
+               ("bursty_t5k", "timeout, 5,000 cycles"),
+               ("bursty_t20k", "timeout, 20,000 cycles"),
+               ("bursty_oracle", "oracle: off for the 100,000-cycle gap")]
+
+
+def policy_energy(pv, pdk, corner, workload, T, access_pj=0.0, leak_uw=0.0):
+    """Tile energy of a whole run in joules, with the L1 at zero while off.
+
+    The replay cannot show an L1 without supply: the netlist has no supply
+    pins and OpenSTA counts its leakage for the whole run. The L1's leakage
+    is taken out for the cycles the controller spent in OFF. Its dynamic
+    power needs no correction, the clock is stopped then.
+    """
+    w = pv["workloads"].get(workload)
+    tile = tile_power(pv, pdk, corner, workload, T)
+    if w is None or tile is None:
+        return None
+    l1 = tile_power(pv, pdk, corner, workload, T, only="l1_cache")
+    off = w.get("power_states", {}).get("off_cycles", 0)
+    sec = T * 1e-9
+    e = tile["total"] * w["cycles"] * sec - l1["leak"] * off * sec
+    n = sum(sum(w["array_accesses"][k].values()) for k in ARRAYS)
+    e += n * access_pj * 1e-12
+    e += leak_uw * 1e-6 * sec * (ARRAYS["l2"] * w["cycles"]
+                                 + ARRAYS["l1"] * (w["cycles"] - off))
+    return e
+
+
+def burst_cycles(w):
+    """Cycles the bursts took: from the start of each to its last response."""
+    m = w["marks"]
+    return sum(m[f"idle{i}"] - m[f"burst{i}"] for i in range(5))
+
+
+def idle_l1_dynamic(pv, pdk, corner, T):
+    """Watts an idle L1 uses behind its stopped clock, leakage left out.
+
+    In this flow that is the clock pins of the copies of its clock gate. A
+    flow with a clock tree would have one gate there. Taken from the same
+    2,000 idle cycles the break-even time uses.
+    """
+    l1 = phase(pv, pdk, corner, "awake_dirty", "sleep", "wake", T)[2]
+    return l1["total"] - l1["leak"]
+
+
+def policy_table(pw, v, pdk="asap7", corner="tt", access_pj=0.0, leak_uw=0.0):
+    """The burst workload under each policy: energy, time, and both.
+
+    "Leakage only" adds back, for the cycles the L1 was off, what an idle L1
+    uses besides leakage: the run as it would be if switching off saved the
+    L1's leakage and nothing else.
+    """
+    pv, T = pw[v], POWER_PERIOD[(pdk, corner)]
+    base = policy_energy(pv, pdk, corner, "bursty", T, access_pj, leak_uw)
+    if base is None or "bursty_oracle" not in pv["workloads"]:
+        return False
+    base_t = burst_cycles(pv["workloads"]["bursty"])
+    dyn = idle_l1_dynamic(pv, pdk, corner, T)
+    print("| policy | sleeps | L1 off, share of the run | cycles for the bursts "
+          "| slower by | tile energy, nJ | against never "
+          "| against never, off saves leakage only "
+          "| energy x delay, against never |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for key, name in POLICY_RUNS:
+        e = policy_energy(pv, pdk, corner, key, T, access_pj, leak_uw)
+        if e is None:
+            continue
+        w = pv["workloads"][key]
+        ps = w.get("power_states", {})
+        off = ps.get("off_cycles", 0)
+        t = burst_cycles(w)
+        e_leak = e + dyn * off * T * 1e-9
+        print(f"| {name} | {ps.get('sleeps', 0)} "
+              f"| {100 * off / w['cycles']:.0f}% "
+              f"| {t:,} | {100 * (t / base_t - 1):+.1f}% | {e * 1e9:.1f} "
+              f"| {100 * (e / base - 1):+.1f}% "
+              f"| {100 * (e_leak / base - 1):+.1f}% "
+              f"| {100 * (e * t / (base * base_t) - 1):+.1f}% |")
+    return True
+
+
+def policy_detail_table(pw, v):
+    """What tile 0's L1 did around the longest gap, under each policy."""
+    pv = pw[v]
+    print("| policy | lines given back in the 100,000-cycle gap: S, E, M "
+          "| last burst: misses | evictions | cycles | first response, cycles |")
+    print("|---|---|---|---|---|---|")
+    for key, name in POLICY_RUNS:
+        w = pv["workloads"].get(key)
+        if w is None or "l1_requests_at" not in w:
+            continue
+        at, m = w["l1_requests_at"], w["marks"]
+        d = lambda a, b, k: at[b][k] - at[a][k]
+        gap = [d("idle3", "burst4", k) for k in ("PutS", "PutE", "PutM")]
+        miss = d("burst4", "idle4", "GetS") + d("burst4", "idle4", "GetM")
+        evict = sum(d("burst4", "idle4", k) for k in ("PutS", "PutE", "PutM"))
+        first = w["first_response_cycles"][4]
+        print(f"| {name} | {gap[0]}, {gap[1]}, {gap[2]} | {miss} | {evict} "
+              f"| {m['idle4'] - m['burst4']:,} | {first} |")
+
+
+def policy_cost(pw, v, pdk="asap7", corner="tt"):
+    """One sleep on the burst workload, in the terms of break_even().
+
+    The oracle's run and the run that never sleeps differ by one sleep, over
+    the longest gap. With the saving per cycle of gap taken from the
+    break-even measurement, the difference of the two runs gives what that
+    one sleep cost: energy(oracle) = energy(never) + cost - saved * gap.
+    """
+    pv, T = pw[v], POWER_PERIOD[(pdk, corner)]
+    never = policy_energy(pv, pdk, corner, "bursty", T)
+    oracle = policy_energy(pv, pdk, corner, "bursty_oracle", T)
+    be = break_even(pv, "dirty", pdk, corner)
+    if never is None or oracle is None or be is None:
+        return None
+    m = pv["workloads"]["bursty_oracle"]["marks"]
+    gap = m["burst4"] - m["idle3"]
+    s = T * 1e-9
+    saved = be["saved_uw"] * 1e-6
+    cost = oracle - never + saved * gap * s
+    # the same if switching off saved the L1's leakage and nothing else
+    off = pv["workloads"]["bursty_oracle"]["power_states"]["off_cycles"]
+    dyn = idle_l1_dynamic(pv, pdk, corner, T)
+    saved_l = saved - dyn
+    cost_l = oracle + dyn * off * s - never + saved_l * gap * s
+    return {"cost_nj": cost * 1e9, "saved_uw": be["saved_uw"],
+            "cycles": cost / (saved * s), "gap": gap,
+            "leak_saved_uw": saved_l * 1e6,
+            "leak_cycles": cost_l / (saved_l * s)}
+
+
+def policy_cost_table(pw, v):
+    """One sleep on the burst workload against one sleep of a full L1."""
+    print("| | full L1, 128 lines in M, read again by the same core "
+          "| burst workload, the 100,000-cycle gap |")
+    print("|---|---|---|")
+    rows = [[], [], [], []]
+    for pdk, corner, what in (("asap7", "tt", "typical"), ("asap7", "ss", "slow")):
+        be = break_even(pw[v], "dirty", pdk, corner)
+        bl = break_even(pw[v], "dirty", pdk, corner, idle_is_leakage=True)
+        pc = policy_cost(pw, v, pdk, corner)
+        if be is None or pc is None:
+            continue
+        rows[3].append(f"| break-even if off saves the L1's leakage only, "
+                       f"{what} corner | {bl['cycles']:,.0f} cycles "
+                       f"| {pc['leak_cycles']:,.0f} cycles |")
+        rows[0].append(f"| energy of one sleep over staying awake, {what} corner "
+                       f"| {be['cost_nj']:.1f} nJ | {pc['cost_nj']:.1f} nJ |")
+        rows[1].append(f"| saved while off, {what} corner "
+                       f"| {be['saved_uw']:.1f} uW | {pc['saved_uw']:.1f} uW |")
+        rows[2].append(f"| break-even idle time, {what} corner "
+                       f"| {be['cycles']:,.0f} cycles | {pc['cycles']:,.0f} cycles |")
+    for group in rows:
+        for r in group:
+            print(r)
+
+
+def policy_test_table(res, v):
+    """What the policy test measured."""
+    st = res[v].get("policy")
+    if not st:
+        return False
+    t, lv, sx = st["timeout"], st["liveness"], st["stress"]
+    print("| | |")
+    print("|---|---|")
+    print(f"| timeout {t['timeout_cycles']} cycles: idle cycles before the L1 "
+          f"leaves `RUN` | {t['idle_cycles_before_quiesce']} |")
+    print(f"| the request that wakes it waits for `RUN`, switch delay "
+          f"{t['sw_delay']} | {t['wake_cycles']} cycles |")
+    for k in ("tile 0 never sleeps", "tile 0 sleeps"):
+        x = lv[k]
+        print(f"| {k}, switch delay {lv['sw_delay']}: oldest miss, oldest "
+              f"directory transaction | {x['worst_mshr_age']} and "
+              f"{x['worst_tbe_age']} cycles, bounds {lv['mshr_bound']} and "
+              f"{lv['tbe_bound']} |")
+    print(f"| random run: requests, sleeps that reached `OFF`, taken back on "
+          f"the way down | {sx['requests']:,}, {sx['sleeps']}, "
+          f"{sx['aborted_on_the_way_down']} |")
+    print(f"| random run: share of time the L1s were out of `RUN` "
+          f"| {100 * sx['share_of_time_out_of_run']:.0f}% |")
+    return True
+
+
 PWR_STATES = ["RUN", "QUIESCE", "FLUSH", "DRAIN", "CLK_OFF", "ISO_ON", "RST_ON",
               "SW_OFF", "OFF", "SW_ON", "CLK_ON", "RST_OFF", "ISO_OFF"]
 
@@ -555,11 +745,12 @@ def sweep_table(v, pdk="asap7"):
 
 
 def tile_size(r, pdk="asap7"):
-    """(cells, flops) of one tile: the four blocks, and the power controller
-    and the clamps in a version that has them."""
+    """(cells, flops) of one tile: the four blocks, and the power controller,
+    the sleep policy and the clamps in a version that has them."""
     blocks = [b for b, _ in BLOCKS]
-    if ("pwr_ctrl", pdk, "tt") in r["synth"]:
-        blocks.append("pwr_ctrl")
+    for extra in ("pwr_ctrl", "sleep_policy"):
+        if (extra, pdk, "tt") in r["synth"]:
+            blocks.append(extra)
     cells = sum(r["synth"][(b, pdk, "tt")]["cells"] for b in blocks)
     flops = sum(r["synth"][(b, pdk, "tt")]["flops"] for b in blocks)
     if pdk in r["clamps"]:
@@ -723,6 +914,116 @@ def plot_period(res, path, pdk="asap7"):
     plt.close(fig)
 
 
+PDK_NAME = {"asap7": "ASAP7", "sky130": "sky130"}
+CORNER_NAME = {"tt": "typical", "ss": "slow"}
+
+
+def has_power(pv, pdk, corner):
+    return any(p == pdk and corner in r["corners"]
+               for (_, p), r in pv["blocks"].items())
+
+
+def burst_gaps(pv):
+    """The idle gaps between the bursts of the burst workload, in cycles."""
+    m = pv["workloads"]["bursty"]["marks"]
+    return [m[f"burst{i + 1}"] - m[f"idle{i}"] for i in range(4)]
+
+
+def plot_power(pw, path, pdk="asap7", corner="tt"):
+    """Tile power, idle and busy, two dots per version, on a log axis."""
+    import matplotlib.pyplot as plt
+    T = POWER_PERIOD[(pdk, corner)]
+    vs = [v for v in pw if has_power(pw[v], pdk, corner)]
+    fig, ax = _axes(plt, 7.6, 0.62 * len(vs) + 1.5)
+    ax.set_xscale("log")
+    series = (("all_idle", "all four cores idle", CAT[0], -0.16),
+              ("busy_shared", "all four cores busy", CAT[1], 0.16))
+    for i, v in enumerate(vs):
+        for wl, _, c, dy in series:
+            x = tile_power(pw[v], pdk, corner, wl, T)["total"] * 1e3
+            ax.scatter([x], [i + dy], s=70, color=c, edgecolor="white",
+                       linewidth=1.5, zorder=2)
+            ax.annotate(f"{x:.2f} mW", (x, i + dy), xytext=(8, 0),
+                        textcoords="offset points", va="center", fontsize=9)
+    ax.set_yticks(range(len(vs)), vs, fontweight="bold")
+    ax.set_ylim(len(vs) - 0.5, -0.5)
+    ax.set_xlim(0.1, 250)
+    ax.set_xticks([0.1, 1, 10, 100], ["0.1", "1", "10", "100"])
+    ax.minorticks_off()
+    ax.set_xlabel(f"power of one tile, mW, log scale ({PDK_NAME[pdk]} "
+                  f"{CORNER_NAME[corner]}, {T} ns clock, arrays not counted)")
+    ax.set_title("Tile power by version", loc="left", fontsize=11,
+                 fontweight="bold", pad=26)
+    handles = [plt.Line2D([], [], marker="o", linestyle="", color=c, markersize=8)
+               for _, _, c, _ in series]
+    ax.legend(handles, [n for _, n, _, _ in series], ncol=2, frameon=False,
+              fontsize=9, loc="lower left", bbox_to_anchor=(-0.01, 1.0),
+              handletextpad=0.3, columnspacing=1.5)
+    fig.tight_layout()
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+
+
+def plot_break_even(pw, v, path, pdk="asap7"):
+    """Break-even idle times against the idle gaps of the burst workload."""
+    import matplotlib.pyplot as plt
+    rows = []
+    for name, key in (("full L1 read again", "worst"), ("burst workload", "burst")):
+        for corner in ("tt", "ss"):
+            be = break_even(pw[v], "dirty", pdk, corner)
+            bl = break_even(pw[v], "dirty", pdk, corner, idle_is_leakage=True)
+            pc = policy_cost(pw, v, pdk, corner)
+            if be is None or pc is None:
+                return False
+            meas, leak = ((be["cycles"], bl["cycles"]) if key == "worst"
+                          else (pc["cycles"], pc["leak_cycles"]))
+            rows.append((f"{name}, {CORNER_NAME[corner]}", meas, leak))
+    fig, ax = _axes(plt, 7.6, 0.55 * len(rows) + 2.0)
+    ax.set_xscale("log")
+    ax.xaxis.grid(False)
+    gaps = burst_gaps(pw[v])
+    for g in gaps:
+        last = g == max(gaps)
+        ax.axvline(g, color=INK if last else INK2, linewidth=1.4 if last else 0.8,
+                   linestyle="-" if last else (0, (3, 3)), zorder=1)
+    ax.text(max(gaps) * 1.12, -0.95, "longest idle gap in any workload",
+            ha="left", va="center", fontsize=8.5, color=INK)
+    ax.text(gaps[0] * 1.12, -0.95, "the shorter gaps of the burst workload",
+            ha="left", va="center", fontsize=8.5, color=INK2,
+            bbox=dict(facecolor="white", edgecolor="none", pad=1.5))
+    for i, (name, meas, leak) in enumerate(rows):
+        ax.plot([meas, leak], [i, i], color=GRID, linewidth=2, zorder=2)
+        ax.scatter([meas], [i], s=70, color=CAT[0], edgecolor="white",
+                   linewidth=1.5, zorder=3)
+        ax.scatter([leak], [i], s=70, color=CAT[1], edgecolor="white",
+                   linewidth=1.5, zorder=3)
+        ax.annotate(f"{meas:,.0f}", (meas, i), xytext=(-8, 0), ha="right",
+                    textcoords="offset points", va="center", fontsize=8.5,
+                    bbox=dict(facecolor="white", edgecolor="none", pad=1.0))
+        ax.annotate(f"{leak:,.0f}", (leak, i), xytext=(8, 0), ha="left",
+                    textcoords="offset points", va="center", fontsize=8.5,
+                    bbox=dict(facecolor="white", edgecolor="none", pad=1.0))
+    ax.set_yticks(range(len(rows)), [r[0] for r in rows])
+    ax.set_ylim(len(rows) - 0.5, -1.35)
+    ax.set_xlim(60, 4e7)
+    ax.set_xticks([1e2, 1e3, 1e4, 1e5, 1e6, 1e7],
+                  ["100", "1,000", "10,000", "100,000", "1 M", "10 M"])
+    ax.minorticks_off()
+    ax.set_xlabel(f"idle cycles until one sleep has paid for itself "
+                  f"({PDK_NAME[pdk]}, log scale, arrays not counted)")
+    ax.set_title("Break-even idle time of switching the L1 off", loc="left",
+                 fontsize=11, fontweight="bold", pad=26)
+    handles = [plt.Line2D([], [], marker="o", linestyle="", color=c, markersize=8)
+               for c in CAT[:2]]
+    ax.legend(handles, ["as measured", "if switching off saves the L1's leakage only"],
+              ncol=2, frameon=False, fontsize=9, loc="lower left",
+              bbox_to_anchor=(-0.01, 1.0), handletextpad=0.3, columnspacing=1.5)
+    fig.tight_layout()
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plots", action="store_true")
@@ -791,6 +1092,27 @@ def main():
         if v in res and res[v].get("sleep"):
             print(f"\n{v}: cycles to sleep and to wake, from the power gating test\n")
             sleep_cycle_tables(res, v)
+        for pdk, corner, what in (("asap7", "tt", "ASAP7, typical corner"),
+                                  ("asap7", "ss", "ASAP7, slow corner")):
+            T = POWER_PERIOD[(pdk, corner)]
+            if policy_energy(pw[v], pdk, corner, "bursty_oracle", T) is None:
+                continue
+            print(f"\n{v}: sleep policies on the burst workload, {what}, "
+                  f"{T} ns clock\n")
+            policy_table(pw, v, pdk, corner)
+            e, l = ARRAY_ACCESS_PJ[-1], ARRAY_LEAK_UW[-1]
+            print(f"\n{v}: the same with arrays at {e} pJ per access and "
+                  f"{l} uW each, an assumption, {what}\n")
+            policy_table(pw, v, pdk, corner, e, l)
+        if "l1_requests_at" in pw[v]["workloads"].get("bursty_oracle", {}):
+            print(f"\n{v}: what the L1 of tile 0 did around the longest gap\n")
+            policy_detail_table(pw, v)
+            print(f"\n{v}: one sleep, worst case and burst workload, ASAP7, "
+                  f"standard cells as measured\n")
+            policy_cost_table(pw, v)
+        if v in res and res[v].get("policy"):
+            print(f"\n{v}: from the sleep policy test\n")
+            policy_test_table(res, v)
     if a.plots:
         import matplotlib
         matplotlib.use("Agg")
@@ -799,6 +1121,11 @@ def main():
         plot_breakdown(res, os.path.join(img, "miss_cycles.png"))
         plot_breakdown(res, os.path.join(img, "miss_time.png"), in_ns=True)
         plot_period(res, os.path.join(img, "clock_period.png"))
+        plot_power(pw, os.path.join(img, "tile_power.png"))
+        for v in reversed(list(pw)):
+            if "bursty_oracle" in pw[v]["workloads"]:
+                plot_break_even(pw, v, os.path.join(img, "break_even.png"))
+                break
 
 
 if __name__ == "__main__":

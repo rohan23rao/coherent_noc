@@ -12,6 +12,7 @@ What is copied, when it exists (<syn> is --syn, $SYN_OUT or syn/out):
   <traces>/<workload>/meta.json          -> results/<v>/power/workloads.json
   sim/gating/gate1/<case>/stats.json     -> results/<v>/gating.json
   sim/power_gating/stats.json            -> results/<v>/sleep.json
+  sim/sleep_policy/stats.json            -> results/<v>/policy.json
   syn/out/clockgate_sweep.<pdk>.json     -> results/<v>/clockgate_sweep.<pdk>.json
   <syn>/l1_iso.<pdk>.json                -> results/<v>/clamps.<pdk>.json
 
@@ -32,7 +33,8 @@ import os
 import shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BLOCKS = ("l1_cache", "dir_ctrl", "router", "tile_nic", "pwr_ctrl", "l1_iso")
+BLOCKS = ("l1_cache", "dir_ctrl", "router", "tile_nic", "pwr_ctrl", "l1_iso",
+          "sleep_policy")
 
 
 def copy(src, dst):
@@ -103,6 +105,9 @@ def main():
     sleep = os.path.join(ROOT, "sim", "power_gating", "stats.json")
     if os.path.exists(sleep) and not args.power_baseline:
         copy(sleep, os.path.join(out, "sleep.json"))
+    policy = os.path.join(ROOT, "sim", "sleep_policy", "stats.json")
+    if os.path.exists(policy) and not args.power_baseline:
+        copy(policy, os.path.join(out, "policy.json"))
 
 
 if __name__ == "__main__":
