@@ -22,6 +22,7 @@ route.
 
 | | clock, ns | hit, cycles | miss, cycles | miss, ns | ops / 1000 cycles | M ops / s | cells | flops |
 |---|---|---|---|---|---|---|---|---|
+| **v6** | 1.11 | 2 | 23 | 25.6 | 289 | 260 | 143,180 | 46,150 |
 | **v5** | 1.15 | 2 | 23 | 26.5 | 289 | 251 | 143,907 | 46,138 |
 | **v4*** | 1.10 | 2 | 23 | 25.3 | 289 | 262 | 226,680 | 46,127 |
 | **v4** | 1.08 | 2 | 23 | 24.8 | 289 | 268 | 236,494 | 46,192 |
@@ -34,8 +35,9 @@ route.
 - **miss**: a load that misses the L1 and is served by the L2 of a tile one
   hop away, in cycles and in time.
 - **throughput**: four cores issuing random loads and stores over 512 lines.
-- **cells, flops**: one tile (L1, L2 + directory, router, network interface),
-  without the SRAM arrays.
+- **cells, flops**: one tile (L1, L2 + directory, router, network interface,
+  and from v6 the power controller and the isolation clamps), without the
+  SRAM arrays.
 - **v4***: the v4 RTL synthesized again with a newer yosys, which clock
   gating needs. The same RTL gives a different netlist in the two, so v5
   onwards are compared with v4* and not with v4.
@@ -48,6 +50,7 @@ Power of one tile, ASAP7 typical corner (0.70 V, 25 C), 1.25 ns clock:
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v6** | 0.20 | 7.04 | 0.05 | 1.88 | 129.5 |
 | **v5** | 0.19 | 7.02 | 0.05 | 1.87 | 129.0 |
 | **v4** | 56.43 | 57.08 | 7.46 | 7.66 | 1048.9 |
 
@@ -57,10 +60,22 @@ Power of one tile, ASAP7 typical corner (0.70 V, 25 C), 1.25 ns clock:
   arrays are not included.
 - **idle**: no core issues a request. **busy**: four cores fight over 16
   lines.
-- **tile, L1 alone**: the L1 is 20% of the tile's cells in v4 and 26% in
-  v5. I give both so that a saving in the L1 is not read as a saving in
-  the tile.
+- **tile, L1 alone**: the L1 is 20% of the tile's cells in v4, 26% in v5
+  and 24% in v6. I give both so that a saving in the L1 is not read as a
+  saving in the tile.
 - The v4 row is the v4* netlists.
+- The v6 row is v6 with every L1 awake: what the power controller and the
+  clamps cost when nobody sleeps.
+
+Switching the L1 off, v6, same corner and clock, whole tile:
+
+| | |
+|---|---|
+| idle tile, L1 awake behind its clock gate | 0.187 mW |
+| idle tile, L1 off | 0.141 mW |
+| one sleep and wake of an L1 with 128 modified lines, over staying awake | 16.3 nJ |
+| idle time before a sleep has paid for itself | 279,575 cycles, 349 us |
+| longest idle period in the workloads | 100,000 cycles |
 
 How these are measured and what they leave out is in
 [docs/results.md](docs/results.md).
@@ -69,6 +84,80 @@ How these are measured and what they leave out is in
 
 Newest first. Each one started from what the synthesis and timing reports of
 the one before it said.
+
+### v6: power gating the L1
+
+**What the reports said.** After v5 an idle tile used 0.19 mW at the
+typical corner and 0.38 mW at the slow one, where 0.29 mW was leakage. A
+stopped clock does nothing about leakage. The L1 is the one block of a tile
+that nobody else needs while its core is idle: the L2 slice, the directory,
+the network interface and the router all serve other tiles.
+
+**What changed.** The L1 is a power domain of its own and the rest of the
+tile is always on (`upf/tile.upf`). A controller in each tile takes the L1
+down one step at a time: no new core requests, evict every line through the
+eviction path that was already there, wait for the last acknowledge, clock
+off, clamps on, reset on, switch off. It comes up in the opposite order.
+Nothing is retained; the L1 wakes up empty. When the clock stops, no
+directory entry names the tile and no message for its L1 exists, so no
+other core can end up waiting for a cache that is off. A core request
+wakes it.
+
+**Result.** It works, and on this design it does not pay. At the ASAP7
+typical corner with a 1.25 ns clock, an L1 that is off saves 46.8 uW of an
+idle tile's 187 uW. Going to sleep with 128 modified lines and coming back
+costs 16.3 nJ more than staying awake: 9.5 nJ for the flush, and 7.6 nJ
+against 0.3 nJ to read the lines again, because every one of them is now a
+miss. The L1 has to stay off for 280,000 cycles, 349 us, to earn that
+back. The longest idle period in my workloads is 100,000 cycles. At the
+slow corner the break-even is 99,000 cycles. And most of the 46.8 uW is
+clock pins that a real clock tree would not have; counting only the L1's
+leakage as saved, the break-even is 3.5 million cycles at the typical
+corner and 146,000 at the slow one. What could change this is the leakage
+of the L1's SRAM arrays, which no library I have contains.
+
+**Cost.** No cycles while the L1 is awake: the benchmark is unchanged and
+every port of every block is the same with the controller built in or
+not. 2 flops in the L1 for the flush walker, 77 cells and 10 flops for the
+controller, 1,382 cells of clamps, and 0.02 ns of clamp on every L1 output.
+The clock is 1.11 ns against 1.15 ns in v5, which is the flow's noise and
+not an improvement. A full L1 takes 700 to 1,530 cycles to flush, depending
+on what its lines hold and where they live. Waking takes 5 cycles plus the
+switch.
+
+**What went wrong on the way.**
+
+- The first break-even I computed was 45,000 cycles. The power of a phase
+  came from an activity dump that started in the middle of the run, and
+  the simulator counts such a dump's time from zero, so every phase looked
+  several times cheaper than it was. What gave it away was the flush at
+  1.6 mW, when a tile that is evicting 128 lines is a busy tile. A phase is
+  now the difference of two dumps that both start at cycle 0, and the flush
+  is 5.9 mW.
+- The replay of the L1 netlist failed on the cycle the controller stopped
+  the L1's clock: the netlist in the replay had a clock that never stops.
+  The trace now records the controller's clock enable and the replay gates
+  its clock with it.
+- An L1 with a stopped clock still showed clock power. OpenSTA
+  takes the activity of a clock port from the clock definition and not
+  from the simulation. For a block whose clock is stopped from outside I
+  now scale the clock by the share of cycles it ran.
+- A mutation that removed the clamp on the core response survived. My
+  model of an unpowered L1 wrote random values into every register whose
+  name ends in `_q`, and some registered outputs are not named that way.
+  The model now takes the registers from the RTL and a test fails if any
+  L1 output did not move while the L1 was off.
+- My first check that no directory entry names a sleeping tile failed on a
+  correct design. In one transient state the entry's owner field is stale
+  and only the sharer bits count.
+- The regression with clock and power gating switched off failed in the
+  power gating test, which had been built without a controller. The tests
+  of a feature now set the switches they need.
+- I could not install OpenROAD on this machine, so its UPF reader was not
+  tried.
+
+The sequence, the reason for every step's place in it, the coherence
+argument and the UPF: [docs/power.md](docs/power.md).
 
 ### v5: clock gating
 
@@ -274,6 +363,28 @@ awake, synthesis puts a gate in front of every group of 8 or more flops
 that share an enable. `CLK_GATE_EN = 0` builds the design without any of
 it, and the two are compared port by port, cycle by cycle.
 
+**Supply.** The private L1 of each tile is a switched domain, `PD_L1`;
+everything else is `PD_AON`. `rtl/pwr/pwr_ctrl.sv` flushes the L1 and
+switches it off on request and wakes it for the next core request. Every
+output of the L1 is clamped to 0 by `rtl/pwr/l1_iso.sv` while it is off.
+There is no retention and one voltage. `PWR_GATE_EN = 0` builds the tile
+without any of it.
+
+![power domains](docs/img/power_domains.png)
+
+The power intent is in `upf/tile.upf` and `upf/system.upf`. **Conformal Low
+Power, VC LP and power-aware commercial simulation were not run**, and I
+could not install OpenROAD to try its UPF reader. The UPF is checked by
+`scripts/check_upf.py` against the netlist and against the clamps in the
+RTL, and by nothing else. The power switch is a behavioural model: an
+acknowledge after a delay. Rush current and the voltage ramp are not
+modelled.
+
+In simulation an L1 without supply has random values on every output on
+every cycle and in every register, and a second run in a four-state
+simulator drives its outputs to X and checks that none gets past the
+clamps.
+
 ## What limits it now
 
 **The clock.** Still the L1, at 1.08 ns in v4, but the path is no longer
@@ -299,17 +410,31 @@ at the typical corner, 0.29 mW at the slow one. None of this has the SRAM
 arrays in it, and with public placeholder numbers for them they would be
 more than everything else in an idle tile.
 
+Switching the L1 off (v6) does not help with any of that on these
+workloads. It saves 0.05 mW of an idle tile and costs 16 nJ each time, and
+no idle period here is long enough to earn that back. Whether it ever
+would depends on the leakage of the L1's arrays, which I cannot measure
+without a memory model.
+
 ## Verification
 
-18 test files, from single modules to the full system with random traffic
+23 test files, from single modules to the full system with random traffic
 and messages held back at random. A Python model of both protocol tables is
 checked cell by cell against the RTL. Functional coverage has a bin for
 every table cell and every race, and the stress test fails if one stays
-empty. 30 mutations of the RTL are each killed by a named test: 17 on the
-protocol, most of them one race arc removed, and 13 on the clock gates.
-Every test passes with clock gating on and with it off, and one test
-compares every port of every block, cycle by cycle, between the two.
-Details in [docs/verification.md](docs/verification.md).
+empty. 50 mutations of the RTL are each killed by a named test: 17 on the
+protocol, most of them one race arc removed, 13 on the clock gates and 20
+on power gating. Every test passes with clock gating and the power
+controller built in and with both left out, and two tests compare every
+port of every block, cycle by cycle, with and without each.
+
+Power gating has ten races of its own (a forward that meets the flush, a
+core request in every state of the controller, two tiles flushing into
+each other's banks). Each test first shows from the design that the two
+events met. While an L1 is off its registers and outputs are random
+values, and on the cycle its clock stops every directory entry in the
+system is checked for its name. Details in
+[docs/verification.md](docs/verification.md).
 
 The mapped netlist of each block is simulated for the power numbers:
 zero-delay, block level, with replayed traces. The inputs each block saw in
@@ -317,4 +442,6 @@ the system simulation are replayed into its netlist and every output is
 compared with the RTL's on every cycle. It is not a gate-level simulation of
 the whole system and it has no timing in it.
 
-No formal proofs.
+SymbiYosys proves the order of the four power controls on the controller
+(19 properties, any behaviour of its inputs) and that the clock gate never
+makes a short pulse. Nothing about the protocol is proven.
