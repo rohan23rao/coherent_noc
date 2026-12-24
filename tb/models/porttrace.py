@@ -54,9 +54,34 @@ def _width(handle):
         return 1
 
 
+class _Zero:
+    value = 0
+
+
 class PortTrace:
-    def __init__(self, inst, rtl_file, module, out_path, skip=("clk",)):
+    """Records every port of one instance, once per cycle.
+
+    dark, if given, is a function that says whether the logic driving this
+    instance's inputs has no supply in this cycle. The simulation puts noise
+    on those inputs then, to show that nothing downstream depends on them. A
+    real net without a driver does not toggle every cycle, so for the power
+    replay the inputs are recorded as 0 while dark, except the ones in lit.
+
+    clock_runs, if given, is a signal that is 1 in the cycles in which this
+    instance's clock has an edge. The clock port itself is not recorded, so
+    a block whose clock is stopped from outside needs this: it is recorded
+    as one more input, CLOCK_RUNS, and the replay stops its clock with it.
+    """
+
+    CLOCK_RUNS = "clk_runs"
+
+    def __init__(self, inst, rtl_file, module, out_path, skip=("clk",),
+                 dark=None, lit=(), clock_runs=None):
+        self.dark, self.lit = dark, set(lit)
         self.ins, self.outs = [], []
+        if clock_runs is not None:
+            self.ins.append((self.CLOCK_RUNS, clock_runs, 1))
+            self.lit.add(self.CLOCK_RUNS)
         for direction, name in module_ports(rtl_file, module):
             if name in skip:
                 continue
@@ -72,6 +97,8 @@ class PortTrace:
             self.f.write(f"# in {name} {w}\n")
         for name, _, w in self.outs:
             self.f.write(f"# out {name} {w}\n")
+        if clock_runs is not None:
+            self.f.write(f"# clock_enable {self.CLOCK_RUNS}\n")
         self.last = None
         self.rep = 0
         self.cycles = 0
@@ -84,7 +111,10 @@ class PortTrace:
         return v
 
     def sample(self):
-        cur = (self._pack(self.ins), self._pack(self.outs))
+        ins = self.ins
+        if self.dark is not None and self.dark():
+            ins = [(n, h if n in self.lit else _Zero, w) for n, h, w in ins]
+        cur = (self._pack(ins), self._pack(self.outs))
         self.cycles += 1
         if cur == self.last:
             self.rep += 1

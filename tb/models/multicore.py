@@ -90,15 +90,17 @@ class MultiCoreDriver:
                         f"tile {t} tag {tag}: got {got:#x}, golden says {want:#x} [{where}]"
                     )
 
-    def plan(self, addrs, store_prob=0.45):
+    def plan(self, addrs, store_prob=0.45, tiles=None):
         """Choose one new operation per idle core.
 
         Default mode keeps per-line exclusivity, so the golden model's answer
         is defined. Racing mode lets several cores have operations in flight
         on one line, which is the only way to reach the transient-state
-        forward arcs.
+        forward arcs. `tiles` limits the cores that get a new operation.
         """
         for t in range(NUM_TILES):
+            if tiles is not None and t not in tiles:
+                continue
             if self.offer[t] is not None or not self.free_tags[t]:
                 continue
             if self.racing:

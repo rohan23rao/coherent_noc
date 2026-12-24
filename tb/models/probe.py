@@ -89,6 +89,8 @@ class ArcProbe:
         self._last_ev = [None] * NUM_TILES
         self.sharers = Counter()
         self.recalls = 0
+        # tiles whose L1 has no supply: its state is noise, not arcs
+        self.skip = set()
 
     @staticmethod
     def _msg_type(d) -> int:
@@ -99,6 +101,10 @@ class ArcProbe:
     def sample(self, cycle: int | None = None):
         self.samples += 1
         for t in range(NUM_TILES):
+            if t in self.skip:
+                self._last_vn1[t] = self._last_s1[t] = self._last_ev[t] = None
+                self._sample_dir(t, cycle)
+                continue
             l1 = self.l1[t]
             # the forward handler works on the registered copy of the message
             if u(l1.vn1_buf_valid_q):
@@ -139,21 +145,24 @@ class ArcProbe:
                 self._last_s1[t] = None
                 self._last_ev[t] = None
 
-            d = self.dir[t]
-            if u(d.fsm_q) == D_EXEC:
-                self.sharers[bin((u(d.old_meta_q) >> 3) & 0xF).count("1")] += 1
-                # a recall response is handled outside the table, so the
-                # table's event decode for it means nothing
-                if self._msg_type(d) == MSG_RECALL_ACK:
-                    continue
-                arc = (t, (u(d.old_meta_q) >> DIR_STATE_LSB) & 0x7,
-                       u(d.dir_event))
-                if self._last_dir[t] != arc:
-                    self.dir_arcs[arc] += 1
-                    self._note(cycle, f"tile {t} {dir_arc_name(arc)}")
-                self._last_dir[t] = arc
-            else:
-                self._last_dir[t] = None
+            self._sample_dir(t, cycle)
+
+    def _sample_dir(self, t, cycle):
+        d = self.dir[t]
+        if u(d.fsm_q) == D_EXEC:
+            self.sharers[bin((u(d.old_meta_q) >> 3) & 0xF).count("1")] += 1
+            # a recall response is handled outside the table, so the
+            # table's event decode for it means nothing
+            if self._msg_type(d) == MSG_RECALL_ACK:
+                return
+            arc = (t, (u(d.old_meta_q) >> DIR_STATE_LSB) & 0x7,
+                   u(d.dir_event))
+            if self._last_dir[t] != arc:
+                self.dir_arcs[arc] += 1
+                self._note(cycle, f"tile {t} {dir_arc_name(arc)}")
+            self._last_dir[t] = arc
+        else:
+            self._last_dir[t] = None
 
     def _note(self, cycle, what: str):
         self.trace.append((cycle, what))
@@ -231,12 +240,15 @@ class LivenessGauge:
         self.worst_mshr = 0
         self.worst_tbe = 0
         self._n = 0
+        self.skip = set()          # tiles whose L1 has no supply
 
     def sample(self):
         self._n += 1
         if self._n % self.every:
             return
-        for ages in self.mshr_ages:
+        for t, ages in enumerate(self.mshr_ages):
+            if t in self.skip:
+                continue
             for i in range(4):
                 self.worst_mshr = max(self.worst_mshr, u(ages[i]))
         for ages in self.tbe_ages:
