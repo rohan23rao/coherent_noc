@@ -30,11 +30,11 @@ import re
 import subprocess
 import sys
 
+import clock_gates
 import replay
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
-# SYN_OUT moves the outputs, for runs that are compared with each other
 OUT = os.environ.get("SYN_OUT") or os.path.join(HERE, "out")
 TRACES = os.environ.get("POWER_TRACE_DIR", os.path.join(ROOT, "sim", "power"))
 BLOCKS = ("l1_cache", "dir_ctrl", "tile_nic", "router")
@@ -197,6 +197,7 @@ def main():
             if errs:
                 raise SystemExit(f"{top}, {name}: netlist and RTL differ on "
                                  f"{errs} cycles")
+            gating = clock_gates.activity(netlist, libs[corners[0]], saif)
             for c in corners:
                 p = sta_power(libs[c], netlist, top, REPLAY_PERIOD_PS, saif,
                               bb_lib,
@@ -205,6 +206,7 @@ def main():
                     raise SystemExit(
                         f"{top}, {name}: only {p['annotated_of_untied']:.1%} "
                         f"of the pins with a net have simulated activity")
+                p["clock_gating"] = gating
                 p["cycles_compared"] = cycles
                 p["cycles"] = (c1 - c0) if c0 is not None else meta["cycles"]
                 if c0 is None:

@@ -29,20 +29,46 @@ WORK = os.path.join(HERE, ".work")
 # Clock-gating cells have no `function` in the Liberty, so yosys cannot write
 # a model for them. Latch open while the clock is low, as in the cell.
 ICG_MODEL = """
-module {name}(CLK, ENA, SE, GCLK);
-  input CLK, ENA, SE;
-  output GCLK;
+module {name}({ports});
+  input {inputs};
+  output {out};
   reg en_l;
-  always @* if (!CLK) en_l = ENA | SE;
-  assign GCLK = CLK & en_l;
+  always @* if (!{clk}) en_l = {enable};
+  assign {out} = {clk} & en_l;
 endmodule
 """
+
+
+def clock_gate_cells(lib):
+    """{cell: {"clk", "en", "test" (or None), "out"}} for the Liberty's
+    integrated clock gates, from the clock_gate_* pin attributes."""
+    cells, cell, pin = {}, None, None
+    roles = {"clock_gate_clock_pin": "clk", "clock_gate_enable_pin": "en",
+             "clock_gate_test_pin": "test", "clock_gate_out_pin": "out"}
+    with open(lib, errors="replace") as f:
+        for line in f:
+            m = re.match(r'\s*cell\s*\(\s*"?([\w.]+)"?\s*\)', line)
+            if m:
+                cell, pin = m.group(1), None
+                continue
+            m = re.match(r'\s*pin\s*\(\s*"?(\w+)"?\s*\)', line)
+            if m:
+                pin = m.group(1)
+                continue
+            if "clock_gating_integrated_cell" in line and cell:
+                cells[cell] = {"test": None}
+                continue
+            m = re.match(r'\s*(clock_gate_\w+_pin)\s*:\s*"?true"?', line)
+            if m and cell in cells and pin:
+                cells[cell][roles[m.group(1)]] = pin
+    return {c: p for c, p in cells.items()
+            if all(k in p for k in ("clk", "en", "out"))}
 
 
 def cell_models(lib):
     """Verilog for every cell in the Liberty, cached next to the netlists."""
     os.makedirs(WORK, exist_ok=True)
-    dst = os.path.join(WORK, "cells_" + os.path.basename(lib) + ".v")
+    dst = os.path.join(WORK, "cells2_" + os.path.basename(lib) + ".v")
     if os.path.exists(dst) and os.path.getmtime(dst) > os.path.getmtime(lib):
         return dst
     yosys = os.environ.get("YOSYS", "yosys")
@@ -54,11 +80,15 @@ def cell_models(lib):
         sys.stderr.write(r.stdout + r.stderr)
         raise SystemExit("yosys could not write the cell models")
     text = open(dst).read()
-    have = set(re.findall(r"^module\s+\\?(\S+?)\s*\(", text, re.M))
-    libtext = open(lib).read()
-    for m in re.finditer(r"cell\s*\(\s*(\w+)\s*\)\s*\{\s*clock_gating_integrated_cell", libtext):
-        if m.group(1) not in have:
-            text += ICG_MODEL.format(name=m.group(1))
+    for name, p in sorted(clock_gate_cells(lib).items()):
+        # whatever yosys wrote for the cell has no function in it
+        text = re.sub(r"^module\s+\\?%s\s*\(.*?^endmodule\n" % re.escape(name),
+                      "", text, flags=re.M | re.S)
+        ins = [p["clk"], p["en"]] + ([p["test"]] if p["test"] else [])
+        text += ICG_MODEL.format(
+            name=name, ports=", ".join(ins + [p["out"]]),
+            inputs=", ".join(ins), out=p["out"], clk=p["clk"],
+            enable=" | ".join(ins[1:]))
     open(dst, "w").write(text)
     return dst
 
