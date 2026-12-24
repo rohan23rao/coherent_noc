@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Copy one version's measurements from the build directories into results/.
 
-    scripts/collect_results.py v5
+    scripts/collect_results.py v5 [--syn syn/out/v5]
     scripts/collect_results.py v4 --power-baseline
 
-What is copied, when it exists:
+What is copied, when it exists (<syn> is --syn, $SYN_OUT or syn/out):
 
   sim/bench.json                         -> results/<v>/bench.json
-  syn/out/<block>.<pdk>.tt/summary.json  -> results/<v>/synth/<block>.<pdk>.tt.json
-  syn/out/power/<block>.<pdk>.json       -> results/<v>/power/<block>.<pdk>.json
+  <syn>/<block>.<pdk>.tt/summary.json    -> results/<v>/synth/<block>.<pdk>.tt.json
+  <syn>/power/<block>.<pdk>.json         -> results/<v>/power/<block>.<pdk>.json
   <traces>/<workload>/meta.json          -> results/<v>/power/workloads.json
   sim/gating/gate1/<case>/stats.json     -> results/<v>/gating.json
+  syn/out/clockgate_sweep.<pdk>.json     -> results/<v>/clockgate_sweep.<pdk>.json
 
 --power-baseline is for v4, whose benchmark and synthesis results are already
 in results/v4 from an older yosys. The netlists the power numbers come from
@@ -41,9 +42,13 @@ def main():
     ap.add_argument("--power-baseline", action="store_true")
     ap.add_argument("--traces", default=os.environ.get(
         "POWER_TRACE_DIR", os.path.join(ROOT, "sim", "power")))
+    ap.add_argument("--syn", default=os.environ.get(
+        "SYN_OUT", os.path.join(ROOT, "syn", "out")))
+    ap.add_argument("--sweep", action="store_true",
+                    help="also copy the clock gating threshold sweep")
     args = ap.parse_args()
     out = os.path.join(ROOT, "results", args.version)
-    syn = os.path.join(ROOT, "syn", "out")
+    syn = os.path.abspath(args.syn)
 
     if not args.power_baseline:
         copy(os.path.join(ROOT, "sim", "bench.json"),
@@ -69,6 +74,11 @@ def main():
             json.dump(metas, f, indent=1, sort_keys=True)
             f.write("\n")
         print("  ", os.path.relpath(dst, ROOT))
+
+    if args.sweep:
+        for p in sorted(glob.glob(os.path.join(ROOT, "syn", "out",
+                                               "clockgate_sweep.*.json"))):
+            copy(p, os.path.join(out, os.path.basename(p)))
 
     gating = {}
     for s in sorted(glob.glob(os.path.join(ROOT, "sim", "gating", "gate1", "*",

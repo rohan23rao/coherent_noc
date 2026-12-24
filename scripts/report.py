@@ -280,6 +280,80 @@ def array_table(pw, v, pdk="asap7", corner="tt"):
               + " | ".join(cols) + " |")
 
 
+def gated_versions(res):
+    """Versions whose own netlists have clock gates."""
+    return [v for v in res if any(
+        s.get("clock_gates") and s["version"] == v
+        for s in res[v]["synth"].values())]
+
+
+def gating_table(res, pw, v, pdk="asap7"):
+    """Clock gates per block, and what they did in the idle and busy runs."""
+    r = res[v]
+    print("| block | flops | clock gates | flops behind a second gate "
+          "| clock edges that reach a flop, idle | busy "
+          "| latest enable, slack at the block's period, ns |")
+    print("|---|---|---|---|---|---|---|")
+    for blk, name in BLOCKS:
+        s = r["synth"].get((blk, pdk, "tt"))
+        if s is None or not s.get("clock_gates"):
+            continue
+        deep = sum(n for d, n in s["flops_by_gate_depth"].items() if int(d) > 1)
+        rec = pw.get(v, {}).get("blocks", {}).get((blk, pdk))
+        act = []
+        for w in ("all_idle", "busy_shared"):
+            e = rec and rec["corners"]["tt"].get(w)
+            act.append(f"{100 * e['clock_gating']['clock_edges_delivered']:.1f}%"
+                       if e and "clock_gating" in e else "n/a")
+        en = s["critical_path"].get("clock_gate_enable")
+        print(f"| {name} | {s['flops']:,} | {s['clock_gates']} "
+              f"| {deep:,} ({100 * deep / s['flops']:.0f}%) | {act[0]} | {act[1]} "
+              f"| {fmt(en and en['slack_ns'], 3)} |")
+
+
+def always_clocked_table(res, v, pdk="asap7", top=6):
+    """The registers that only the block's own gate stops."""
+    r = res[v]
+    print("| block | flops clocked whenever the block is awake | the largest registers |")
+    print("|---|---|---|")
+    for blk, name in BLOCKS:
+        s = r["synth"].get((blk, pdk, "tt"))
+        if s is None or "root_gate_only" not in s:
+            continue
+        reg = s["root_gate_only"]
+        n = sum(reg.values())
+        names = ", ".join(f"`{k}` {c}" for k, c in list(reg.items())[:top])
+        print(f"| {name} | {n:,} of {s['flops']:,} ({100 * n / s['flops']:.0f}%) "
+              f"| {names} |")
+
+
+def sweep_table(v, pdk="asap7"):
+    """The clock gating threshold sweep, if this version has one."""
+    p = os.path.join(ROOT, "results", v, f"clockgate_sweep.{pdk}.json")
+    if not os.path.exists(p):
+        return False
+    with open(p) as f:
+        sw = json.load(f)
+    T = POWER_PERIOD[(pdk, "tt")]
+    print("| smallest group gated | block | cells | clock gates "
+          "| flops behind a second gate | period, ns | idle, mW | busy, mW |")
+    print("|---|---|---|---|---|---|---|---|")
+    for n in sorted(sw, key=int):
+        for blk, name in BLOCKS:
+            x = sw[n].get(blk)
+            if x is None:
+                continue
+            deep = sum(c for d, c in x["flops_by_gate_depth"].items() if int(d) > 1)
+            k = x["replay_period_ps"] / (T * 1000.0)
+            pw_ = [x["leakage_w"][w] + k * (x["power_w"][w] - x["leakage_w"][w])
+                   for w in ("all_idle", "busy_shared")]
+            what = "no fine gating" if n == "0" else f"{n} flops"
+            print(f"| {what} | {name} | {x['cells']:,} | {x['clock_gates']} "
+                  f"| {deep:,} | {x['min_period_ns']:.3f} "
+                  f"| {mw(pw_[0], 3)} | {mw(pw_[1])} |")
+    return True
+
+
 def summary_table(res):
     print("| | clock, ns | hit, cycles | miss, cycles | miss, ns "
           "| ops / 1000 cycles | M ops / s | cells | flops |")
@@ -453,6 +527,15 @@ def main():
     latency_table(res)
 
     pw = load_power()
+    for v in reversed(gated_versions(res)):
+        print(f"\n{v}: clock gates, ASAP7, typical corner\n")
+        gating_table(res, pw, v)
+        print(f"\n{v}: registers behind the block's gate only\n")
+        always_clocked_table(res, v)
+        print(f"\n{v}: threshold sweep, ASAP7, typical corner, "
+              f"{POWER_PERIOD[('asap7', 'tt')]} ns clock\n")
+        if not sweep_table(v):
+            print("no sweep")
     for pdk, corner, what in (("asap7", "tt", "ASAP7, typical corner, 0.70 V, 25 C"),
                               ("asap7", "ss", "ASAP7, slow corner, 0.63 V, 100 C"),
                               ("sky130", "tt", "sky130, typical corner, 1.80 V, 25 C")):
