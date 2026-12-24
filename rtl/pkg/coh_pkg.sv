@@ -491,6 +491,26 @@ package coh_pkg;
     endcase
   endfunction
 
+  // ---- power states of a tile's L1 domain ----
+  // Down in the order listed from QUIESCE to OFF, up from SW_ON to RUN.
+  // A request to wake takes the controller back to RUN from QUIESCE, FLUSH
+  // and DRAIN. From CLK_OFF on it goes all the way down first.
+  typedef enum logic [3:0] {
+    PWR_RUN     = 4'd0,
+    PWR_QUIESCE = 4'd1,   // no new core requests; wait for the ones in flight
+    PWR_FLUSH   = 4'd2,   // give every line back to its home bank
+    PWR_DRAIN   = 4'd3,   // wait for the last Put-Ack and for the queues
+    PWR_CLK_OFF = 4'd4,   // point of no return
+    PWR_ISO_ON  = 4'd5,
+    PWR_RST_ON  = 4'd6,
+    PWR_SW_OFF  = 4'd7,   // switch open, wait for the acknowledge to fall
+    PWR_OFF     = 4'd8,
+    PWR_SW_ON   = 4'd9,   // switch closed, wait for the acknowledge
+    PWR_CLK_ON  = 4'd10,  // clock running with reset held
+    PWR_RST_OFF = 4'd11,
+    PWR_ISO_OFF = 4'd12
+  } pwr_state_e;
+
   function automatic logic is_stable_l1(input l1_state_e s);
     return (s == L1_I) || (s == L1_S) || (s == L1_E) || (s == L1_M);
   endfunction
