@@ -269,6 +269,8 @@ def array_table(pw, v, pdk="asap7", corner="tt"):
         if "array_accesses" not in w:
             continue
         p = tile_power(pv, pdk, corner, key, T)
+        if p is None:
+            continue
         n = {k: sum(w["array_accesses"][k].values()) for k in ARRAYS}
         cols = []
         for e, l in zip(ARRAY_ACCESS_PJ, ARRAY_LEAK_UW):
@@ -298,6 +300,9 @@ def gating_table(res, pw, v, pdk="asap7"):
         s = r["synth"].get((blk, pdk, "tt"))
         if s is None or not s.get("clock_gates"):
             continue
+        # flops in the mapped netlist; a few fewer than the count before
+        # mapping, which is what the size tables give
+        total = sum(s["flops_by_gate_depth"].values())
         deep = sum(n for d, n in s["flops_by_gate_depth"].items() if int(d) > 1)
         rec = pw.get(v, {}).get("blocks", {}).get((blk, pdk))
         act = []
@@ -306,8 +311,8 @@ def gating_table(res, pw, v, pdk="asap7"):
             act.append(f"{100 * e['clock_gating']['clock_edges_delivered']:.1f}%"
                        if e and "clock_gating" in e else "n/a")
         en = s["critical_path"].get("clock_gate_enable")
-        print(f"| {name} | {s['flops']:,} | {s['clock_gates']} "
-              f"| {deep:,} ({100 * deep / s['flops']:.0f}%) | {act[0]} | {act[1]} "
+        print(f"| {name} | {total:,} | {s['clock_gates']} "
+              f"| {deep:,} ({100 * deep / total:.0f}%) | {act[0]} | {act[1]} "
               f"| {fmt(en and en['slack_ns'], 3)} |")
 
 
@@ -322,8 +327,10 @@ def always_clocked_table(res, v, pdk="asap7", top=6):
             continue
         reg = s["root_gate_only"]
         n = sum(reg.values())
-        names = ", ".join(f"`{k}` {c}" for k, c in list(reg.items())[:top])
-        print(f"| {name} | {n:,} of {s['flops']:,} ({100 * n / s['flops']:.0f}%) "
+        total = sum(s["flops_by_gate_depth"].values())
+        names = ", ".join(f"`{k}` {c}" for k, c in sorted(
+            reg.items(), key=lambda kv: (-kv[1], kv[0]))[:top])
+        print(f"| {name} | {n:,} of {total:,} ({100 * n / total:.0f}%) "
               f"| {names} |")
 
 
