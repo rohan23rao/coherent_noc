@@ -29,3 +29,4 @@ sim/bench.json
 sim/noc_perf.json
 sim/noc_credit_sweep.json
 sim/power/
+sim/gating/
