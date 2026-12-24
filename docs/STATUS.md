@@ -16,13 +16,19 @@ progress; removed once everything below is done.
   typical, seven workloads, every output of every netlist equal to the RTL
   on every cycle, 100% of the pins on a net annotated.
 
+- v5 clock gating, tagged `v5`. Full regression with gating on and with
+  gating off, benchmark equal to v4, all 30 mutations killed, every netlist
+  output equal to the RTL on every cycle of every workload.
+
 ## In progress
 
-- v5 clock gating.
+- v6 L1 power gating. The controller, the flush, the clamps, the off model,
+  the UPF and its checker, and the formal properties are written and pass
+  in a separate working tree. Being measured, then merged here in small
+  commits.
 
 ## Open
 
-- v6 L1 power gating, UPF, checker
 - v7 sleep policy
 - docs pass
 
@@ -35,6 +41,8 @@ progress; removed once everything below is done.
 | Yosys | 0.70 | everything under `results/v4/power` and from v5 on |
 | OpenSTA | 3.2.0 | timing, `read_saif`, `report_power` |
 | sv2v | 0.0.13 | SystemVerilog to Verilog for Yosys |
+| SymbiYosys, z3 | 0.72, 4.8.12 | formal properties (v6) |
+| Icarus Verilog | 12.0 | four-state simulation of the isolation (v6) |
 
 Yosys 0.33 has no `clockgate` pass, so v5 needs a newer one. The same RTL
 gives a different netlist in the two versions (on ASAP7 the L1 is 1.08 ns in
@@ -48,7 +56,17 @@ change their timing or size. The replay found it; 0.70 does not have it.
 
 ## Not possible here
 
-Nothing so far.
+- **OpenROAD.** Not installed, and I could not install it: there is no
+  package for this system and the release downloads are not reachable from
+  this machine. So no tool other than my own checker has read the UPF.
+  The sky130 isolation, switch and clock gating cells are listed from the
+  Liberty file instead.
+- **Conformal Low Power, VC LP, power-aware commercial simulation.** Not
+  available. Not run.
+- **sky130 with clock gating, single blocks.** The L1 and the router are 10%
+  and 14% slower than in v4*, each on the same path with one or two more
+  levels of logic. The slowest block of the tile moved by 1%. I have one
+  run of each and cannot tell netlist from abc noise there.
 
 ## Commands
 
