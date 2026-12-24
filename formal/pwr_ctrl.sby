@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: aigsmt none
+cover: mode cover
+cover: depth 40
+
+[engines]
+prove: abc pdr
+cover: smtbmc --unroll z3
+
+[script]
+read_verilog -formal -sv pwr_ctrl.v
+prep -top pwr_ctrl_props
+
+[files]
+pwr_ctrl.v
