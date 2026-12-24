@@ -6,6 +6,7 @@
 #   3. Every always_ff has an async reset or a "no-reset:" note.
 #   4. No bare `always @(...)`.
 #   5. Simulation-only system tasks are inside `ifndef SYNTHESIS.
+#   6. No logic on a clock outside rtl/lib/clk_gate.sv.
 #
 # Prints file:line for every hit and exits non-zero if any check fails.
 set -uo pipefail
@@ -73,6 +74,31 @@ hits=$(find "$RTL_DIR" -name '*.sv' -print0 | xargs -0 awk '
   }
 ' || true)
 report "simulation-only system tasks must be inside \`ifndef SYNTHESIS" "$hits"
+
+# 6. Clocks. Only clk_gate.sv may compute a clock. Everywhere else a clock is
+#    named clk, clk_g or clk_i, is only ever a bare name in a sensitivity list
+#    or a port connection, and the one assignment allowed is the bypass
+#    `assign clk_g = clk;` for CLK_GATE_EN = 0. A clock enable (*clk_en) is
+#    ordinary logic.
+others() { code_lines | grep -v '/lib/clk_gate\.sv:'; }
+hits=$(others | grep -E '\bassign[[:space:]]+[A-Za-z_0-9]*clk[A-Za-z_0-9]*[[:space:]]*=' \
+       | grep -vE 'assign[[:space:]]+clk_g[[:space:]]*=[[:space:]]*clk[[:space:]]*;' \
+       | grep -vE 'assign[[:space:]]+[A-Za-z_0-9]*clk_en[[:space:]]*=' || true)
+report "a clock may only be assigned in clk_gate.sv (or bypassed with 'assign clk_g = clk;')" "$hits"
+
+hits=$(others | grep -E '\b(always_latch|negedge[[:space:]]+[A-Za-z_0-9]*clk)' || true)
+report "latches and falling-edge clocking are only allowed in clk_gate.sv" "$hits"
+
+hits=$(others | grep -E 'posedge[[:space:]]+[A-Za-z_0-9.\[\]]+' -o --with-filename 2>/dev/null \
+       | grep -vE 'posedge[[:space:]]+(clk|clk_g|clk_i)$' || true)
+report "flops are clocked by clk, clk_g or clk_i only" "$hits"
+
+hits=$(others | grep -E '\.clk[A-Za-z_0-9]*[[:space:]]*\(' \
+       | grep -vE '\.clk[A-Za-z_0-9]*[[:space:]]*\([[:space:]]*(clk|clk_g|clk_i)[[:space:]]*\)' || true)
+report "a clock port takes a clock by name, not an expression" "$hits"
+
+hits=$(others | grep -E '([&|^~!?:][[:space:]]*clk(_g|_i)?\b|\bclk(_g|_i)?[[:space:]]*([&|^?]|==|!=))' || true)
+report "a clock is not an operand outside clk_gate.sv" "$hits"
 
 if [ "$fail" -eq 0 ]; then
   echo "style: clean"
