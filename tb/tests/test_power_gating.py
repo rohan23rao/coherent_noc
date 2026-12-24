@@ -1048,6 +1048,9 @@ def test_power_gating():
         toplevel="system_top",
         test_module="test_power_gating",
         sources=_sources(),
+        # the feature under test is built in whatever the environment says;
+        # P2 and P10 need the L1's own clock gate as well
         parameters={"MEM_LINES": MEM_LINES, "MEM_LAT": MEM_LAT, "ENABLE_E": 1,
-                    "MSHR_TO": MSHR_TO, "TBE_TO": TBE_TO},
+                    "MSHR_TO": MSHR_TO, "TBE_TO": TBE_TO,
+                    "CLK_GATE_EN": 1, "PWR_GATE_EN": 1},
     )
