@@ -63,6 +63,53 @@ def cell_models(lib):
     return dst
 
 
+def plain_names(netlist, dst):
+    """Copy of a netlist with only plain net and instance names.
+
+    yosys names a flattened net after the RTL signal, with brackets and dots
+    in an escaped identifier (\\pk_msg_q[2] ), and declares a one-bit signal
+    as a [0:0] vector. The simulator writes such a net into the SAIF under a
+    name OpenSTA does not find, so its pins get no activity: a fifth of the
+    pins of a sky130 netlist, where flop outputs keep their RTL names. Both
+    tools read this copy instead. Ports keep their names.
+    """
+    text = open(netlist).read()
+    ports = set(re.findall(r"^\s*(?:input|output|inout)\s+(?:\[[^\]]*\]\s*)?"
+                           r"(\\\S+|\w+)\s*;", text, re.M))
+    taken = set(re.findall(r"(?<![\\\w$])[A-Za-z_]\w*", text))
+    names = {}
+
+    def rename(m):
+        name = m.group(0).strip()
+        if name in ports:
+            return m.group(0)
+        if name not in names:
+            new = re.sub(r"\W", "_", name[1:])
+            if not re.match(r"[A-Za-z_]", new):
+                new = "n_" + new
+            base, k = new, 0
+            while new in taken:
+                k += 1
+                new = f"{base}_{k}"
+            taken.add(new)
+            names[name] = new
+        return names[name]
+
+    # the blank that ends an escaped name goes with it
+    text = re.sub(r"\\\S+\s", rename, text)
+    # one-bit vectors become scalars
+    one = set(re.findall(r"^\s*wire\s+\[0:0\]\s+(\w+)\s*;", text, re.M)) - ports
+    text = re.sub(r"^(\s*wire)\s+\[0:0\]\s+(\w+)(\s*;)",
+                  lambda m: (f"{m.group(1)} {m.group(2)}{m.group(3)}"
+                             if m.group(2) in one else m.group(0)),
+                  text, flags=re.M)
+    text = re.sub(r"\b(\w+)\s*\[0\]",
+                  lambda m: m.group(1) if m.group(1) in one else m.group(0), text)
+    with open(dst, "w") as f:
+        f.write(text)
+    return dst
+
+
 def trace_ports(path):
     top, ins, outs = None, [], []
     with open(path) as f:

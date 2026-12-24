@@ -34,7 +34,8 @@ import replay
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
-OUT = os.path.join(HERE, "out")
+# SYN_OUT moves the outputs, for runs that are compared with each other
+OUT = os.environ.get("SYN_OUT") or os.path.join(HERE, "out")
 TRACES = os.environ.get("POWER_TRACE_DIR", os.path.join(ROOT, "sim", "power"))
 BLOCKS = ("l1_cache", "dir_ctrl", "tile_nic", "router")
 # The replay runs at this period and OpenSTA reports power at it. The activity
@@ -175,6 +176,10 @@ def main():
         if not os.path.exists(netlist):
             raise SystemExit(f"{netlist} missing: run oss_synth.py first")
         bdir = os.path.join(ndir, "replay")
+        os.makedirs(bdir, exist_ok=True)
+        bb_lib = os.path.join(ndir, "best", "blackboxes.lib")
+        netlist = replay.plain_names(netlist,
+                                     os.path.join(bdir, "netlist.plain.v"))
         any_trace = os.path.join(TRACES, runs[0][1], f"{top}.trace")
         exe = replay.build(netlist, any_trace, libs[corners[0]], bdir,
                            REPLAY_PERIOD_PS, array_models(netlist, bdir))
@@ -194,7 +199,7 @@ def main():
                                  f"{errs} cycles")
             for c in corners:
                 p = sta_power(libs[c], netlist, top, REPLAY_PERIOD_PS, saif,
-                              os.path.join(ndir, "best", "blackboxes.lib"),
+                              bb_lib,
                               os.path.join(bdir, f"{tag}.{c}.power.rpt"))
                 if p["annotated_of_untied"] < MIN_ANNOTATED:
                     raise SystemExit(
