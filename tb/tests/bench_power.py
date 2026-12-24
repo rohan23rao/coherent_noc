@@ -18,6 +18,7 @@ import sys
 import cocotb
 import pytest
 from cocotb.clock import Clock
+from cocotb.triggers import FallingEdge
 
 from runner import REPO_ROOT, RTL_DIR, TEST_DIR, run
 
@@ -45,6 +46,16 @@ BLOCKS = {
                lambda d: d.u_noc.gen_router[0].u_router),
 }
 
+# The line-data arrays of tile 0. They are black boxes in synthesis, so their
+# power is not in the report; the accesses are counted here for the separate
+# sensitivity table.
+ARRAYS = {
+    "l1": lambda d: [d.gen_tile[0].u_tile.u_l1.gen_way[w].u_data
+                     for w in range(2)],
+    "l2": lambda d: [d.gen_tile[0].u_tile.u_dir.u_l2.gen_way[w].u_data
+                     for w in range(8)],
+}
+
 
 class Bench(Driver):
     """The benchmark driver, sampling the port traces once per cycle."""
@@ -57,16 +68,29 @@ class Bench(Driver):
                       os.path.join(OUT_DIR, name, f"{block}.trace"))
             for block, (rtl, inst) in BLOCKS.items()]
         self.marks = {}
+        self.arrays = {k: f(dut) for k, f in ARRAYS.items()}
+        self.accesses = {k: {"read": 0, "write": 0} for k in ARRAYS}
+        self.accesses_at = {}
+        self.ops_by_tile = [0] * NUM_TILES
+
+    def push(self, tile, op, addr, cls=None, wdata=0):
+        super().push(tile, op, addr, cls, wdata)
+        self.ops_by_tile[tile] += 1
 
     def sample(self):
         for t in self.traces:
             t.sample()
+        for k, insts in self.arrays.items():
+            for a in insts:
+                if int(a.en_i.value):
+                    self.accesses[k]["write" if int(a.we_i.value) else "read"] += 1
 
     async def tick(self):
         self._plan()
         self._drive()
-        await step(self.dut)
+        await FallingEdge(self.dut.clk)
         self.sample()
+        await step(self.dut)
         self.cycle += 1
         self._collect()
 
@@ -83,12 +107,16 @@ class Bench(Driver):
     def mark(self, label):
         """Name the current cycle, so a window of the trace can be measured."""
         self.marks[label] = self.traces[0].cycles
+        self.accesses_at[label] = {k: dict(v) for k, v in self.accesses.items()}
 
     def finish(self):
         for t in self.traces:
             t.close()
         meta = {"workload": self.name, "cycles": self.traces[0].cycles,
-                "ops": self.done, "marks": self.marks, "seed": SEED}
+                "ops": self.done, "marks": self.marks, "seed": SEED,
+                "ops_by_tile": self.ops_by_tile,
+                "array_accesses": self.accesses,
+                "array_accesses_at": self.accesses_at}
         with open(os.path.join(OUT_DIR, self.name, "meta.json"), "w") as f:
             json.dump(meta, f, indent=1, sort_keys=True)
             f.write("\n")
@@ -107,12 +135,14 @@ async def start(dut, name):
     b = Bench(dut, name)
     dut.arst_n.value = 0
     for _ in range(3):
-        await step(dut)
+        await FallingEdge(dut.clk)
         b.sample()
+        await step(dut)
     dut.arst_n.value = 1
     for _ in range(3):
-        await step(dut)
+        await FallingEdge(dut.clk)
         b.sample()
+        await step(dut)
     return b
 
 

@@ -13,6 +13,13 @@ File format, one block per file:
 Ports are packed first-declared at the most significant end. A line stands
 for <repeat> consecutive cycles with the same values.
 
+Sample in the middle of the cycle, on the falling clock edge. By then every
+input has the value the block's flops will take at the next rising edge,
+whether it comes from another block's register or from the testbench, and
+every output has settled on those inputs. Sampling just after the rising
+edge is wrong for a block the testbench drives: its inputs are still the
+ones the edge has already taken.
+
 Read-only: drives nothing.
 """
 
