@@ -27,14 +27,22 @@ progress; removed once everything below is done.
   the controller and of the clock gate. The UPF passes `scripts/check_upf.py`;
   no other tool has read it.
 
-## In progress
-
-- v7 sleep policy: an idle timeout in front of the controller, measured
-  against never sleeping and against an oracle on the burst workload.
+- v7 sleep policy, tagged `v7`. An idle timeout in front of the
+  controller, measured on the burst workload against never sleeping and
+  against an oracle, at both ASAP7 corners. Full regression with clock and
+  power gating built in and with both left out, benchmark equal to v4, all
+  55 mutations killed, three formal proofs.
 
 ## Open
 
-- docs pass
+- OpenROAD's UPF reader was never tried; see below.
+- No adaptive sleep policy. The oracle is 0.9% of the tile's energy ahead
+  of the 20,000-cycle timeout at the typical corner, so I did not build
+  one.
+- No retention state. Neither Liberty file has a retention cell, so there
+  is nothing to measure its leakage with. The argument for a forward that
+  waits on a waking L1 is in `docs/power.md` and is not tested.
+- The tags `v5`, `v6` and `v7` are local. Only the branch is pushed.
 
 ## Tools
 
@@ -45,7 +53,7 @@ progress; removed once everything below is done.
 | Yosys | 0.70 | everything under `results/v4/power` and from v5 on |
 | OpenSTA | 3.2.0 | timing, `read_saif`, `report_power` |
 | sv2v | 0.0.13 | SystemVerilog to Verilog for Yosys |
-| SymbiYosys, z3 | 0.72, 4.8.12 | formal properties (v6) |
+| SymbiYosys, z3 | 0.72, 4.8.12 | formal properties (v6, v7) |
 | Icarus Verilog | 12.0 | four-state simulation of the isolation (v6) |
 
 Yosys 0.33 has no `clockgate` pass, so v5 needs a newer one. The same RTL
