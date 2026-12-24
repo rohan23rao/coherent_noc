@@ -6,17 +6,22 @@ progress; removed once everything below is done.
 ## Done
 
 - Branch `power` starts at `30eefda` (`readme: v4`).
-- v4 on this machine, untouched tree: `make lint` clean, `make bench` equal to
-  `results/v4/bench.json`.
+- v4 on this machine, untouched tree: `make lint` clean, `make test` 17 passed,
+  `make bench` equal to `results/v4/bench.json`.
+- Power flow: every input and output of one tile's L1, directory bank,
+  network interface and router is recorded each cycle from `system_top`,
+  replayed into the block's mapped netlist with every output compared every
+  cycle, and the activity goes to OpenSTA.
+- v4 power baseline in `results/v4/power`: ASAP7 typical and slow, sky130
+  typical, seven workloads, every output of every netlist equal to the RTL
+  on every cycle, 100% of the pins on a net annotated.
 
 ## In progress
 
-- Power flow (trace record, netlist replay with per-cycle output compare,
-  OpenSTA `report_power`).
+- v5 clock gating.
 
 ## Open
 
-- v5 clock gating
 - v6 L1 power gating, UPF, checker
 - v7 sleep policy
 - docs pass
@@ -26,14 +31,32 @@ progress; removed once everything below is done.
 | Tool | Version | Used for |
 |---|---|---|
 | Verilator | 5.040 | RTL simulation, netlist replay, SAIF |
-| Yosys | 0.33 | v1 to v4 synthesis results in `results/v1` to `results/v4` |
-| OpenSTA | built from source | timing, `read_saif`, `report_power` |
+| Yosys | 0.33 | v1 to v4 synthesis results in `results/v1` to `results/v4/synth` |
+| Yosys | 0.70 | everything under `results/v4/power` and from v5 on |
+| OpenSTA | 3.2.0 | timing, `read_saif`, `report_power` |
 | sv2v | 0.0.13 | SystemVerilog to Verilog for Yosys |
+
+Yosys 0.33 has no `clockgate` pass, so v5 needs a newer one. The same RTL
+gives a different netlist in the two versions (on ASAP7 the L1 is 1.08 ns in
+one and 1.10 ns in the other, the network interface 0.94 and 0.74 ns), so v4
+was synthesized again with 0.70 and that run is what v5 onwards are compared
+with.
+
+Yosys 0.33 also maps the asynchronous-reset flops of ASAP7 with the reset on
+the wrong pin, so the v1 to v4 netlists reset to the wrong value. It does not
+change their timing or size. The replay found it; 0.70 does not have it.
+
+## Not possible here
+
+Nothing so far.
 
 ## Commands
 
 ```
-make lint test bench            # v4 regression
+make lint test bench            # regression
 make power-trace                # record the power workloads to sim/power/
-python3 syn/power.py            # replay into the netlists, report power
+YOSYS=/opt/yosys-new/bin/yosys python3 syn/oss_synth.py --top l1_cache --pdk asap7 --also-corner ss
+python3 syn/power.py --pdk asap7 --corners tt,ss
+python3 scripts/collect_results.py v4 --power-baseline
+python3 scripts/report.py
 ```
