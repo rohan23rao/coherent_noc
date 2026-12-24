@@ -7,8 +7,9 @@ line. All of it is synthesizable SystemVerilog except the memory behind the
 L2 and the SRAM macros.
 
 I built it to learn how a coherence protocol, the caches under it and the
-network between them constrain each other, and then reworked the
-microarchitecture three times to bring the clock period down.
+network between them constrain each other, then reworked the
+microarchitecture three times to bring the clock period down, and then went
+after its power.
 
 ![architecture](docs/img/arch.png)
 
@@ -21,6 +22,8 @@ route.
 
 | | clock, ns | hit, cycles | miss, cycles | miss, ns | ops / 1000 cycles | M ops / s | cells | flops |
 |---|---|---|---|---|---|---|---|---|
+| **v5** | 1.15 | 2 | 23 | 26.5 | 289 | 251 | 143,907 | 46,138 |
+| **v4*** | 1.10 | 2 | 23 | 25.3 | 289 | 262 | 226,680 | 46,127 |
 | **v4** | 1.08 | 2 | 23 | 24.8 | 289 | 268 | 236,494 | 46,192 |
 | **v3** | 1.27 | 2 | 23 | 29.1 | 289 | 228 | 241,395 | 46,062 |
 | **v2** | 3.32 | 2 | 26 | 86.3 | 269 | 81 | 247,712 | 45,540 |
@@ -33,6 +36,9 @@ route.
 - **throughput**: four cores issuing random loads and stores over 512 lines.
 - **cells, flops**: one tile (L1, L2 + directory, router, network interface),
   without the SRAM arrays.
+- **v4***: the v4 RTL synthesized again with a newer yosys, which clock
+  gating needs. The same RTL gives a different netlist in the two, so v5
+  onwards are compared with v4* and not with v4.
 
 ![miss time](docs/img/miss_time.png)
 
@@ -42,6 +48,7 @@ Power of one tile, ASAP7 typical corner (0.70 V, 25 C), 1.25 ns clock:
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v5** | 0.19 | 7.02 | 0.05 | 1.87 | 129.0 |
 | **v4** | 56.43 | 57.08 | 7.46 | 7.66 | 1048.9 |
 
 - **power**: from simulated activity on the mapped netlists of the four
@@ -50,11 +57,10 @@ Power of one tile, ASAP7 typical corner (0.70 V, 25 C), 1.25 ns clock:
   arrays are not included.
 - **idle**: no core issues a request. **busy**: four cores fight over 16
   lines.
-- **tile, L1 alone**: the L1 is 20% of the tile's cells and 13% of its
-  power. I give both so that a saving in the L1 is not read as a saving in
+- **tile, L1 alone**: the L1 is 20% of the tile's cells in v4 and 26% in
+  v5. I give both so that a saving in the L1 is not read as a saving in
   the tile.
-- The power numbers are from a second synthesis of v4 with a newer yosys
-  (1.10 ns, 226,680 cells), which is the baseline for anything after v4.
+- The v4 row is the v4* netlists.
 
 How these are measured and what they leave out is in
 [docs/results.md](docs/results.md).
@@ -63,6 +69,57 @@ How these are measured and what they leave out is in
 
 Newest first. Each one started from what the synthesis and timing reports of
 the one before it said.
+
+### v5: clock gating
+
+**What the reports said.** The first power report for v4 had an idle tile at
+56.43 mW and a busy one at 57.08 mW. 56.40 mW of the idle tile was flops and
+their clock: 46,000 flops got a clock edge every cycle whether they changed
+or not. The logic between them was 2% of a busy tile.
+
+**What changed.** One module, `clk_gate.sv`, may put logic on a clock, and a
+style check keeps it that way. Each of the four blocks has one in front of
+all its flops and turns its own clock on when an input valid arrives or it
+still has work of its own. A miss waiting for the network, a directory
+transaction waiting for acknowledgements and a bank waiting for memory are
+not work: the answer turns the clock back on. Inside a block that is awake,
+yosys moves the enable of every group of 8 or more flops onto a clock gate.
+
+**Result.** An idle tile went from 56.43 to 0.19 mW and a busy one from
+57.08 to 7.02 mW. Energy per operation went from 1,049 to 129 pJ. The L1
+alone went from 7.66 to 1.87 mW busy. All at the ASAP7 typical corner with
+a 1.25 ns clock; at the slow corner the idle tile is 0.38 mW and three
+quarters of that is leakage.
+
+**Cost.** No cycles: every port of every block has the same value on the
+same cycle with gating on and off. 1,684 clock gates, and 36% fewer cells
+in the tile, because a flop with an enable is no longer a flop and a mux.
+The clock went from 1.10 to 1.15 ns. That is the L1's input path from v4,
+which nothing in v5 touches, and 4% is inside the noise of this flow, but it
+is the wrong direction. Every enable now has to reach its gate before the
+edge; the tightest one, in the directory bank, has 0.03 ns to spare.
+
+**What went wrong on the way.**
+
+- My first enables kept a block's clock on while it had an open miss or an
+  open directory transaction. So a response never arrived at a stopped
+  clock, and the part of the enable that wakes a block for a response was
+  dead logic. The test demands that every input that can wake a block does
+  so at least once, and that is what failed. Now an open miss does not keep
+  the clock on.
+- With that change the hang checks, simulation counters that fire when a
+  miss stays open too long, would have stopped counting exactly when
+  something hung. They are on the free clock.
+- The first gate report had the L1's 128 tags, 2,688 flops, clocked whenever
+  the L1 was awake. The tags were written from six ports in a loop and yosys
+  found no enable in it. Written as one enable per entry, each tag sits
+  behind its own gate, and the busy L1 went from 4.96 to 1.87 mW. The port
+  traces before and after are identical.
+- I picked the threshold of 8 flops before the sweep had run at 4. The
+  sweep says 4 is better for the L1, 1.39 mW against 1.87, because its
+  state array is 128 groups of 4 flops. v5 is reported as measured, at 8.
+
+How it works and why waking loses nothing: [docs/power.md](docs/power.md).
 
 ### v4: tag lookup
 
@@ -203,12 +260,26 @@ directory state for the line: who shares it, who owns it, and whether the L2
 copy is current. When a set fills up the bank recalls a line from the L1s
 that hold it before reusing the way, which is what keeps the L2 inclusive.
 
+## Power management
+
+More detail in [docs/power.md](docs/power.md).
+
+**Clocks.** One module, `rtl/lib/clk_gate.sv`, is allowed to put logic on a
+clock. Each of the four blocks of a tile has one in front of all its flops
+and runs its clock only when a message is at one of its inputs or it has a
+step of its own left to take. A block that is waiting for another block is
+stopped; the answer starts it in the same cycle, so the flop that captures
+the answer gets its edge and no cycle is lost. Inside a block that is
+awake, synthesis puts a gate in front of every group of 8 or more flops
+that share an enable. `CLK_GATE_EN = 0` builds the design without any of
+it, and the two are compared port by port, cycle by cycle.
+
 ## What limits it now
 
-Still the L1, at 1.08 ns, but the path is no longer inside it. It starts at
-the core's address input, picks the set and reads the row through the write
-bypass. My constraints give the core 40% of the cycle before that address
-arrives. Flop to flop the L1 is at about 0.93 ns.
+**The clock.** Still the L1, at 1.08 ns in v4, but the path is no longer
+inside it. It starts at the core's address input, picks the set and reads
+the row through the write bypass. My constraints give the core 40% of the
+cycle before that address arrives. Flop to flop the L1 is at about 0.93 ns.
 
 That leaves the L1 at 0.93, the directory at 0.98, the network interface at
 0.94 and the router at 0.84 ns: four blocks within 15% of each other, which
@@ -217,14 +288,28 @@ single path left to fix. A shorter clock from here means another pipeline
 stage in each block, and before doing that I would want numbers with wires
 in them, which means place and route.
 
+**The power.** After v5 the router is half of a busy tile, 3.41 of 7.02 mW.
+Its buffers are gated per entry, but its output registers and its allocator
+state get a clock edge on every cycle it is awake. The L1 is next at
+1.87 mW, and the threshold sweep says 1.39 mW with gates on groups of 4
+flops, which I have not rerun the tile with. An idle tile is at 0.19 mW,
+and 0.16 mW of that is the copies of each block's clock gate that this flow
+makes in place of a clock tree. What is left under that is leakage: 0.02 mW
+at the typical corner, 0.29 mW at the slow one. None of this has the SRAM
+arrays in it, and with public placeholder numbers for them they would be
+more than everything else in an idle tile.
+
 ## Verification
 
-16 test files, from single modules to the full system with random traffic
+18 test files, from single modules to the full system with random traffic
 and messages held back at random. A Python model of both protocol tables is
 checked cell by cell against the RTL. Functional coverage has a bin for
 every table cell and every race, and the stress test fails if one stays
-empty. 17 mutations of the RTL, most of them one race arc removed, are each
-killed by a named test. Details in [docs/verification.md](docs/verification.md).
+empty. 30 mutations of the RTL are each killed by a named test: 17 on the
+protocol, most of them one race arc removed, and 13 on the clock gates.
+Every test passes with clock gating on and with it off, and one test
+compares every port of every block, cycle by cycle, between the two.
+Details in [docs/verification.md](docs/verification.md).
 
 The mapped netlist of each block is simulated for the power numbers:
 zero-delay, block level, with replayed traces. The inputs each block saw in
