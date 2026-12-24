@@ -511,6 +511,10 @@ package coh_pkg;
     PWR_ISO_OFF = 4'd12
   } pwr_state_e;
 
+  // Width of the idle count of the sleep policy: timeouts up to 2^20 - 1
+  // cycles.
+  localparam int unsigned SLEEP_TO_W = 20;
+
   function automatic logic is_stable_l1(input l1_state_e s);
     return (s == L1_I) || (s == L1_S) || (s == L1_E) || (s == L1_M);
   endfunction
