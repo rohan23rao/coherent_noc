@@ -19,6 +19,10 @@ ROUTER = "rtl/noc/router.sv"
 CLK_GATE = "rtl/lib/clk_gate.sv"
 GATING_TESTS = "tests/test_clock_gating.py"
 CLK_GATE_TESTS = "tests/test_unit_clk_gate.py"
+PWR = "rtl/pwr/pwr_ctrl.sv"
+ISO = "rtl/pwr/l1_iso.sv"
+TILE = "rtl/tile/tile_top.sv"
+PG_TESTS = "tests/test_power_gating.py"
 
 MUTATIONS = [
     dict(
@@ -412,9 +416,9 @@ MUTATIONS += [
             "to turn its clock on. The cache still shows ready, so the "
             "sender believes it was taken.",
         find="""  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i || vn2_valid_i ||
-                  busy;""",
+                  (flush_i != fl_done_q) || busy;""",
         replace="""  assign clk_en = !rst_n || core_req_valid_i || vn2_valid_i ||
-                  busy;""",
+                  (flush_i != fl_done_q) || busy;""",
         test=GATING_TESTS,
         case="test_gating_single_ops",
     ),
@@ -425,9 +429,9 @@ MUTATIONS += [
         why="The cache stops its clock while a miss waits for the network. "
             "The response is what has to start it again.",
         find="""  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i || vn2_valid_i ||
-                  busy;""",
+                  (flush_i != fl_done_q) || busy;""",
         replace="""  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i ||
-                  busy;""",
+                  (flush_i != fl_done_q) || busy;""",
         test=GATING_TESTS,
         case="test_gating_single_ops",
     ),
@@ -501,6 +505,296 @@ MUTATIONS += [
         replace="""  assign clk_en = l1_vn0_valid_i || l1_vn2_valid_i ||""",
         test=GATING_TESTS,
         case="test_gating_single_ops",
+    ),
+    # ---- power gating ----
+    dict(
+        name="pwr-drain-does-not-wait",
+        race="P4",
+        file=PWR,
+        why="The clock stops while the L1 still owes responses. They are lost "
+            "with the supply.",
+        find="""          end else if (l1_idle_i) begin
+            state_q  <= PWR_CLK_OFF;""",
+        replace="""          end else begin
+            state_q  <= PWR_CLK_OFF;""",
+        test=PG_TESTS,
+        case="test_p4_output_queue_not_empty_in_drain",
+    ),
+    dict(
+        name="pwr-isolate-after-the-switch-opens",
+        race="-",
+        file=PWR,
+        why="Between the switch opening and isolation the always-on side "
+            "reads outputs of a domain with no supply.",
+        find="""        PWR_CLK_OFF: begin
+          state_q <= PWR_ISO_ON;
+          iso_q   <= 1'b1;
+        end
+
+        PWR_ISO_ON: begin
+          state_q  <= PWR_RST_ON;
+          l1_rst_q <= 1'b1;
+        end
+
+        PWR_RST_ON: begin
+          state_q <= PWR_SW_OFF;
+          sw_en_q <= 1'b0;
+        end
+
+        PWR_SW_OFF: begin
+          if (!l1_sw_ack_i) begin
+            state_q <= PWR_OFF;
+          end
+        end""",
+        replace="""        PWR_CLK_OFF: begin
+          state_q <= PWR_ISO_ON;
+          sw_en_q <= 1'b0;
+        end
+
+        PWR_ISO_ON: begin
+          state_q  <= PWR_RST_ON;
+          l1_rst_q <= 1'b1;
+        end
+
+        PWR_RST_ON: begin
+          state_q <= PWR_SW_OFF;
+        end
+
+        PWR_SW_OFF: begin
+          if (!l1_sw_ack_i) begin
+            state_q <= PWR_OFF;
+            iso_q   <= 1'b1;
+          end
+        end""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="pwr-clock-on-before-the-switch-acknowledge",
+        race="-",
+        file=PWR,
+        why="The L1 is clocked and released from reset before its supply is "
+            "good, so it starts from whatever the rail left in it.",
+        find="""          if (l1_sw_ack_i) begin
+            state_q  <= PWR_CLK_ON;""",
+        replace="""          begin
+            state_q  <= PWR_CLK_ON;""",
+        test=PG_TESTS,
+        case="test_pg_wake_latency_against_switch_delay",
+    ),
+    dict(
+        name="pwr-reset-not-applied",
+        race="-",
+        file=PWR,
+        why="No retention is only safe because the L1 comes back through "
+            "reset with every line in I. Without the reset it comes back "
+            "with noise in its state array.",
+        find="""  assign l1_rst_n_o   = rst_n && !l1_rst_q;""",
+        replace="""  assign l1_rst_n_o   = rst_n;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="pwr-core-request-does-not-wake",
+        race="P3",
+        file=PWR,
+        why="A core request to an L1 that is off waits for ever.",
+        find="""        PWR_OFF: begin
+          if (wake) begin""",
+        replace="""        PWR_OFF: begin
+          if (!sleep_req_i) begin""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="pwr-no-abort-in-flush",
+        race="P3",
+        file=PWR,
+        why="A request that arrives during the flush waits for the whole "
+            "shutdown and wake instead of stopping the flush.",
+        find="""        PWR_FLUSH: begin
+          if (wake) begin""",
+        replace="""        PWR_FLUSH: begin
+          if (1'b0) begin""",
+        test=PG_TESTS,
+        case="test_p3_core_request_in_every_power_state",
+    ),
+    dict(
+        name="iso-vn1-ready-clamped-high",
+        race="-",
+        file=ISO,
+        why="A ready of 1 from a dead cache makes the network interface hand "
+            "it a forward, which is then gone.",
+        find="""  assign vn1_ready_o = vn1_ready_i && pass;""",
+        replace="""  assign vn1_ready_o = vn1_ready_i || !pass;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="iso-no-clamp-on-the-core-response",
+        race="-",
+        file=ISO,
+        why="The core gets responses nobody sent.",
+        find="""  assign core_resp_valid_o = core_resp_valid_i && pass;""",
+        replace="""  assign core_resp_valid_o = core_resp_valid_i;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="iso-no-clamp-on-the-requests",
+        race="-",
+        file=ISO,
+        why="Noise on vn0_valid puts requests on the network that no core "
+            "made.",
+        find="""  assign vn0_valid_o = vn0_valid_i && pass;""",
+        replace="""  assign vn0_valid_o = vn0_valid_i;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="iso-no-clamp-on-the-debug-state",
+        race="-",
+        file=ISO,
+        why="The single-writer check reads line states through this port. "
+            "Unclamped, it reads noise from an L1 that holds nothing.",
+        find="""  assign dbg_state_o      = dbg_state_i      & {(L1_WAYS * 4){pass}};""",
+        replace="""  assign dbg_state_o      = dbg_state_i;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="flush-only-way-0",
+        race="-",
+        file=L1,
+        why="Way 1 of every set keeps its line. The directories still name "
+            "this tile when its clock stops.",
+        find="""      if (row_state_q[ROW_S1][w - 1] != L1_I) begin
+        fl_clean = 1'b0;""",
+        replace="""      if ((w == 1) && (row_state_q[ROW_S1][w - 1] != L1_I)) begin
+        fl_clean = 1'b0;""",
+        test=PG_TESTS,
+        case="test_pg_flush_full_of_exclusive_lines",
+    ),
+    dict(
+        name="flush-drops-shared-lines-silently",
+        race="-",
+        file=L1,
+        why="A clean shared line holds no data worth keeping, but its sharer "
+            "bit does: an Inv would later go to a cache that is off.",
+        find="""      if (row_state_q[ROW_S1][w - 1] != L1_I) begin
+        fl_clean = 1'b0;""",
+        replace="""      if ((row_state_q[ROW_S1][w - 1] != L1_I) &&
+          (row_state_q[ROW_S1][w - 1] != L1_S)) begin
+        fl_clean = 1'b0;""",
+        test=PG_TESTS,
+        case="test_pg_flush_full_of_shared_lines",
+    ),
+    dict(
+        name="flush-stops-one-set-early",
+        race="-",
+        file=L1,
+        why="Set 63 is never walked.",
+        find="""  assign fl_last  = (s1_set == L1_IDX_W'(L1_SETS - 1));""",
+        replace="""  assign fl_last  = (s1_set == L1_IDX_W'(L1_SETS - 2));""",
+        test=PG_TESTS,
+        case="test_pg_flush_full_of_dirty_lines",
+    ),
+    dict(
+        name="idle-ignores-evictions-in-flight",
+        race="P2",
+        file=L1,
+        why="The clock stops while an eviction waits for its Put-Ack. A "
+            "forward that the bank sent before it saw the Put is still on "
+            "its way.",
+        find="""  assign idle_o = !busy && !any_mshr && !vn1_valid_i && !vn2_valid_i;""",
+        replace="""  assign idle_o = !busy && !vn1_valid_i && !vn2_valid_i;""",
+        test=PG_TESTS,
+        case="test_p2_forward_in_the_last_cycle_before_the_clock_stops",
+    ),
+    dict(
+        name="quiesce-does-not-stop-the-core",
+        race="-",
+        file=L1,
+        why="A request taken during the shutdown allocates a line behind the "
+            "walker.",
+        find="""  assign core_req_ready_o = !quiesce_i && !s1_flush_q &&""",
+        replace="""  assign core_req_ready_o = !s1_flush_q &&""",
+        test=PG_TESTS,
+        case="test_p3_core_request_in_every_power_state",
+    ),
+    dict(
+        name="pwr-clamp-in-the-step-the-clock-stops",
+        race="-",
+        file=PWR,
+        why="The clamps close in the cycle the clock enable drops, while "
+            "the L1 can still get an edge. The clock has to be off for a "
+            "cycle first.",
+        find="""            state_q  <= PWR_CLK_OFF;
+            clk_en_q <= 1'b0;""",
+        replace="""            state_q  <= PWR_CLK_OFF;
+            clk_en_q <= 1'b0;
+            iso_q    <= 1'b1;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="pwr-reset-before-the-clamps",
+        race="-",
+        file=PWR,
+        why="An L1 in reset says ready on VN1 and VN2. Reset goes in one "
+            "step early, with the clamps still open.",
+        find="""        PWR_CLK_OFF: begin
+          state_q <= PWR_ISO_ON;
+          iso_q   <= 1'b1;""",
+        replace="""        PWR_CLK_OFF: begin
+          state_q  <= PWR_ISO_ON;
+          l1_rst_q <= 1'b1;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="pwr-clamps-open-before-reset-is-released",
+        race="-",
+        file=PWR,
+        why="On the way up the clamps open first and reset is released a "
+            "step later, so the always-on side sees the outputs of a cache "
+            "that is still in reset.",
+        find="""          state_q  <= PWR_RST_OFF;
+          l1_rst_q <= 1'b0;""",
+        replace="""          state_q  <= PWR_RST_OFF;
+          iso_q    <= 1'b0;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_and_wake_empty",
+    ),
+    dict(
+        name="pwr-core-requests-before-the-clamps-open",
+        race="P3",
+        file=PWR,
+        why="The L1 may take core requests one step before its ready is "
+            "unclamped. It takes a request the core still thinks it is "
+            "offering.",
+        find="""        PWR_RST_OFF: begin
+          state_q <= PWR_ISO_OFF;
+          iso_q   <= 1'b0;""",
+        replace="""        PWR_RST_OFF: begin
+          state_q   <= PWR_ISO_OFF;
+          quiesce_q <= 1'b0;""",
+        test=PG_TESTS,
+        case="test_p3_core_request_in_every_power_state",
+    ),
+    dict(
+        name="pwr-flush-before-the-l1-is-quiet",
+        race="-",
+        file=PWR,
+        why="The walker takes the head of the core pipeline while a miss is "
+            "still waiting for its data. The line arrives in a set the "
+            "walker has already left.",
+        find="""          end else if (l1_quiet_i) begin
+            state_q <= PWR_FLUSH;""",
+        replace="""          end else begin
+            state_q <= PWR_FLUSH;""",
+        test=PG_TESTS,
+        case="test_pg_sleep_request_with_a_miss_in_flight",
     ),
 ]
 
