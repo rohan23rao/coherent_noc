@@ -53,10 +53,19 @@ PWR_BLOCKS = {
                  lambda d: d.gen_tile[0].u_tile.gen_pwr.u_pwr),
     "l1_iso": (RTL_DIR / "pwr" / "l1_iso.sv",
                lambda d: d.gen_tile[0].u_tile.gen_pwr.u_l1_iso),
+    "sleep_policy": (RTL_DIR / "pwr" / "sleep_policy.sv",
+                     lambda d: d.gen_tile[0].u_tile.gen_pwr.u_policy),
 }
 PWR_GATE_EN = int(os.environ.get("PWR_GATE_EN", "1"))
 SW_DELAY = 8            # cycles from the switch enable to its acknowledge
 PWR_CLK_OFF, PWR_OFF, PWR_RUN = 4, 8, 0
+PWR_QUIESCE, PWR_DRAIN = 1, 3
+COH_MSG_W = 296         # coh_pkg::COH_MSG_W; the type is the top 5 bits
+VN0_NAMES = {0: "GetS", 1: "GetM", 2: "PutS", 3: "PutM", 4: "PutE"}
+SLEEP_TO_W = 20         # coh_pkg::SLEEP_TO_W
+# what an oracle that knows when the next request comes does with it: it
+# starts the wake this many cycles early, so the L1 is in RUN on time
+ORACLE_WAKE = 5 + SW_DELAY + 1
 
 # The line-data arrays of tile 0. They are black boxes in synthesis, so their
 # power is not in the report; the accesses are counted here for the separate
@@ -92,6 +101,17 @@ class Bench(Driver):
                           dark=dark.get(block), lit=("iso_i",))
                 for block, (rtl, inst) in PWR_BLOCKS.items()]
         self.marks = {}
+        # what tile 0's power controller did, for the policy runs
+        self.pwr = {"off_cycles": 0, "not_run_cycles": 0, "sleeps": 0,
+                    "taken_back": 0}
+        self._pwr_last = PWR_RUN
+        # what tile 0's L1 asked the banks for, by message type, and how long
+        # each burst waited for its first response
+        self.l1 = dut.gen_tile[0].u_tile.u_l1
+        self.requests = dict.fromkeys(VN0_NAMES.values(), 0)
+        self.requests_at = {}
+        self.first_response = []
+        self._watch = None
         self.arrays = {k: f(dut) for k, f in ARRAYS.items()}
         self.accesses = {k: {"read": 0, "write": 0} for k in ARRAYS}
         self.accesses_at = {}
@@ -104,6 +124,20 @@ class Bench(Driver):
     def sample(self):
         for t in self.traces:
             t.sample()
+        if PWR_GATE_EN:
+            st = int(self.dut.pwr_state_o.value) & 0xF
+            self.pwr["off_cycles"] += st == PWR_OFF
+            self.pwr["not_run_cycles"] += st != PWR_RUN
+            if st != self._pwr_last:
+                self.pwr["sleeps"] += st == PWR_OFF
+                self.pwr["taken_back"] += (st == PWR_RUN and
+                                           self._pwr_last in (1, 2, 3))
+                self._pwr_last = st
+            # the L1's outputs mean something from RUN to DRAIN only
+            if st <= PWR_DRAIN and int(self.l1.vn0_valid_o.value) \
+                    and int(self.l1.vn0_ready_i.value):
+                kind = int(self.l1.vn0_msg_o.value) >> (COH_MSG_W - 5)
+                self.requests[VN0_NAMES[kind]] += 1
         for k, insts in self.arrays.items():
             for a in insts:
                 if int(a.en_i.value):
@@ -117,6 +151,13 @@ class Bench(Driver):
         await step(self.dut)
         self.cycle += 1
         self._collect()
+        if self._watch and self.done > self._watch[1]:
+            self.first_response.append(self.cycle - self._watch[0])
+            self._watch = None
+
+    def watch_first_response(self):
+        """Time the next response from now, from any core."""
+        self._watch = (self.cycle, self.done)
 
     async def idle(self, cycles):
         for _ in range(cycles):
@@ -132,6 +173,7 @@ class Bench(Driver):
         """Name the current cycle, so a window of the trace can be measured."""
         self.marks[label] = self.traces[0].cycles
         self.accesses_at[label] = {k: dict(v) for k, v in self.accesses.items()}
+        self.requests_at[label] = dict(self.requests)
 
     def finish(self):
         for t in self.traces:
@@ -141,6 +183,11 @@ class Bench(Driver):
                 "ops_by_tile": self.ops_by_tile,
                 "array_accesses": self.accesses,
                 "array_accesses_at": self.accesses_at}
+        if PWR_GATE_EN:
+            meta["power_states"] = self.pwr
+            meta["l1_requests_at"] = self.requests_at
+        if self.first_response:
+            meta["first_response_cycles"] = self.first_response
         with open(os.path.join(OUT_DIR, self.name, "meta.json"), "w") as f:
             json.dump(meta, f, indent=1, sort_keys=True)
             f.write("\n")
@@ -154,7 +201,7 @@ async def start(dut, name):
     for sig in ("hold_vn0_i", "hold_vn1_i", "hold_vn2_i", "hold_vn2_dir_i",
                 "dbg_set_i", "dbg_dir_set_i", "dbg_dir_way_i",
                 "core_req_valid_i", "core_op_i", "core_addr_i", "core_wdata_i",
-                "core_be_i", "core_tag_i", "sleep_req_i"):
+                "core_be_i", "core_tag_i", "sleep_req_i", "sleep_timeout_i"):
         getattr(dut, sig).value = 0
     dut.sw_delay_i.value = SW_DELAY
     b = Bench(dut, name)
@@ -201,19 +248,67 @@ async def busy_shared(dut):
     b.finish()
 
 
-@cocotb.test()
-async def bursty(dut):
-    """Bursts on all four cores with idle gaps of 100, 1k, 10k and 100k cycles."""
-    b = await start(dut, "bursty")
+GAPS = (100, 1_000, 10_000, 100_000, 0)
+
+
+async def _bursty(dut, name, timeout=0, oracle=()):
+    """Bursts on all four cores with idle gaps of 100, 1k, 10k and 100k cycles.
+
+    timeout is the sleep policy's idle timeout on every tile, 0 for never.
+    oracle is the set of gaps in which an oracle puts the L1s to sleep: it
+    asks on the first idle cycle and starts the wake early enough for the
+    L1s to be in RUN when the next burst begins.
+    """
+    b = await start(dut, name)
+    dut.sleep_timeout_i.value = sum(timeout << (SLEEP_TO_W * t)
+                                    for t in range(NUM_TILES))
     rng = random.Random(SEED)
     lines = lines_of(256)
-    for i, gap in enumerate((100, 1_000, 10_000, 100_000, 0)):
+    for i, gap in enumerate(GAPS):
         b.mark(f"burst{i}")
         push_mix(b, rng, range(NUM_TILES), lines, 400, 0.3)
+        b.watch_first_response()
         await b.run_out()
         b.mark(f"idle{i}")
-        await b.idle(gap)
+        if gap in oracle:
+            dut.sleep_req_i.value = (1 << NUM_TILES) - 1
+            await b.idle(gap - ORACLE_WAKE)
+            dut.sleep_req_i.value = 0
+            await b.idle(ORACLE_WAKE)
+        else:
+            await b.idle(gap)
+    b.mark("end")
     b.finish()
+
+
+@cocotb.test()
+async def bursty(dut):
+    """The bursts with no L1 ever switched off."""
+    await _bursty(dut, "bursty")
+
+
+@cocotb.test()
+async def bursty_t1k(dut):
+    """Every tile asks to sleep after 1,000 idle cycles."""
+    await _bursty(dut, "bursty_t1k", timeout=1_000)
+
+
+@cocotb.test()
+async def bursty_t5k(dut):
+    """Every tile asks to sleep after 5,000 idle cycles."""
+    await _bursty(dut, "bursty_t5k", timeout=5_000)
+
+
+@cocotb.test()
+async def bursty_t20k(dut):
+    """Every tile asks to sleep after 20,000 idle cycles."""
+    await _bursty(dut, "bursty_t20k", timeout=20_000)
+
+
+@cocotb.test()
+async def bursty_oracle(dut):
+    """The L1s are off for the whole 100k gap and nowhere else."""
+    await _bursty(dut, "bursty_oracle", oracle=(100_000,))
 
 
 async def _one_active(dut, name, active):
@@ -377,8 +472,9 @@ WORKLOADS = ("busy_private", "busy_shared", "bursty", "one_active",
              "one_active_other", "sleeper_owns", "all_idle")
 SLEEP_WORKLOADS = ("sleep_dirty", "sleep_clean", "awake_dirty", "awake_clean",
                    "sleep_empty")
+POLICY_WORKLOADS = ("bursty_t1k", "bursty_t5k", "bursty_t20k", "bursty_oracle")
 if PWR_GATE_EN:
-    WORKLOADS += SLEEP_WORKLOADS
+    WORKLOADS += SLEEP_WORKLOADS + POLICY_WORKLOADS
 
 
 @pytest.mark.bench
