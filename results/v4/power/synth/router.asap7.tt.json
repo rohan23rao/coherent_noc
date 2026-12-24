@@ -1,0 +1,46 @@
+{
+  "top": "router",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 72181,
+  "flops": 17911,
+  "area_um2": 10962.64368,
+  "fanout_buffers": 1349,
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 0.7761,
+  "critical_path": {
+    "start": "gen_input_unit[1].u_input_unit.vc_state_q[2]_$_DFF_PN0__Q",
+    "end": "gen_input_unit[2].u_input_unit.gen_vc_buf[4].u_vc_buf.count_q_$_DFFE_PN0P__Q_1",
+    "levels": 23
+  },
+  "fmax_mhz": 1288.5,
+  "worst_stage_ns": 0.0826,
+  "worst_stage_fanout": 13,
+  "yosys_version": "0.70",
+  "yosys_seconds": 35.1,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "syn/out/router.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 0.7761,
+      "cells": 72181,
+      "area_um2": 10962.64368
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 1.0034,
+      "cells": 72181,
+      "area_um2": 10957.80312
+    }
+  ],
+  "corners": {
+    "tt": 0.7761,
+    "ss": 1.171
+  }
+}

@@ -1,0 +1,317 @@
+{
+ "all_idle": {
+  "array_accesses": {
+   "l1": {
+    "read": 0,
+    "write": 0
+   },
+   "l2": {
+    "read": 0,
+    "write": 0
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 5006,
+  "marks": {},
+  "ops": 0,
+  "ops_by_tile": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "seed": 7,
+  "workload": "all_idle"
+ },
+ "bursty": {
+  "array_accesses": {
+   "l1": {
+    "read": 21322,
+    "write": 2137
+   },
+   "l2": {
+    "read": 21848,
+    "write": 611
+   }
+  },
+  "array_accesses_at": {
+   "burst0": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "burst1": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "burst2": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "burst3": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "burst4": {
+    "l1": {
+     "read": 17134,
+     "write": 1723
+    },
+    "l2": {
+     "read": 17536,
+     "write": 498
+    }
+   },
+   "idle0": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "idle1": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "idle2": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "idle3": {
+    "l1": {
+     "read": 17134,
+     "write": 1723
+    },
+    "l2": {
+     "read": 17528,
+     "write": 497
+    }
+   },
+   "idle4": {
+    "l1": {
+     "read": 21322,
+     "write": 2137
+    },
+    "l2": {
+     "read": 21848,
+     "write": 611
+    }
+   }
+  },
+  "cycles": 134920,
+  "marks": {
+   "burst0": 6,
+   "burst1": 5389,
+   "burst2": 11005,
+   "burst3": 25840,
+   "burst4": 130334,
+   "idle0": 5289,
+   "idle1": 10005,
+   "idle2": 15840,
+   "idle3": 30334,
+   "idle4": 134920
+  },
+  "ops": 8000,
+  "ops_by_tile": [
+   2000,
+   2000,
+   2000,
+   2000
+  ],
+  "seed": 7,
+  "workload": "bursty"
+ },
+ "busy_private": {
+  "array_accesses": {
+   "l1": {
+    "read": 77922,
+    "write": 5842
+   },
+   "l2": {
+    "read": 68120,
+    "write": 1802
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 69253,
+  "marks": {},
+  "ops": 20000,
+  "ops_by_tile": [
+   5000,
+   5000,
+   5000,
+   5000
+  ],
+  "seed": 7,
+  "workload": "busy_private"
+ },
+ "busy_shared": {
+  "array_accesses": {
+   "l1": {
+    "read": 89924,
+    "write": 6358
+   },
+   "l2": {
+    "read": 67864,
+    "write": 1377
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 73508,
+  "marks": {},
+  "ops": 20000,
+  "ops_by_tile": [
+   5000,
+   5000,
+   5000,
+   5000
+  ],
+  "seed": 7,
+  "workload": "busy_shared"
+ },
+ "one_active": {
+  "array_accesses": {
+   "l1": {
+    "read": 75846,
+    "write": 5607
+   },
+   "l2": {
+    "read": 17304,
+    "write": 501
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 55268,
+  "marks": {},
+  "ops": 5000,
+  "ops_by_tile": [
+   5000,
+   0,
+   0,
+   0
+  ],
+  "seed": 7,
+  "workload": "one_active"
+ },
+ "one_active_other": {
+  "array_accesses": {
+   "l1": {
+    "read": 0,
+    "write": 0
+   },
+   "l2": {
+    "read": 17248,
+    "write": 500
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 55241,
+  "marks": {},
+  "ops": 5000,
+  "ops_by_tile": [
+   0,
+   5000,
+   0,
+   0
+  ],
+  "seed": 7,
+  "workload": "one_active_other"
+ },
+ "sleeper_owns": {
+  "array_accesses": {
+   "l1": {
+    "read": 1766,
+    "write": 192
+   },
+   "l2": {
+    "read": 960,
+    "write": 48
+   }
+  },
+  "array_accesses_at": {
+   "end": {
+    "l1": {
+     "read": 1766,
+     "write": 192
+    },
+    "l2": {
+     "read": 960,
+     "write": 48
+    }
+   },
+   "idle": {
+    "l1": {
+     "read": 1670,
+     "write": 191
+    },
+    "l2": {
+     "read": 576,
+     "write": 48
+    }
+   },
+   "reads": {
+    "l1": {
+     "read": 1670,
+     "write": 192
+    },
+    "l2": {
+     "read": 576,
+     "write": 48
+    }
+   }
+  },
+  "cycles": 4734,
+  "marks": {
+   "end": 4534,
+   "idle": 1451,
+   "reads": 3451
+  },
+  "ops": 192,
+  "ops_by_tile": [
+   96,
+   96,
+   0,
+   0
+  ],
+  "seed": 7,
+  "workload": "sleeper_owns"
+ }
+}

@@ -1,0 +1,45 @@
+{
+  "top": "l1_cache",
+  "pdk": "sky130",
+  "corner": "tt",
+  "target_ps": 2500.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 44918,
+  "flops": 6096,
+  "area_um2": 378307.8272,
+  "fanout_buffers": 361,
+  "sram_clk_to_q_ps": 1200,
+  "sram_setup_ps": 300,
+  "min_period_ns": 5.9473,
+  "critical_path": {
+    "start": "core_addr_i[11]",
+    "end": "row_plru_q[0]_$_DFF_PN0__Q",
+    "levels": 16
+  },
+  "fmax_mhz": 168.1,
+  "worst_stage_ns": 0.5093,
+  "worst_stage_fanout": 1,
+  "yosys_version": "0.70",
+  "yosys_seconds": 71.1,
+  "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "outdir": "syn/out/l1_cache.sky130.tt",
+  "tried": [
+    {
+      "target_ps": 2500.0,
+      "critical_path_ns": 5.9473,
+      "cells": 44918,
+      "area_um2": 378307.8272
+    },
+    {
+      "target_ps": 8000.0,
+      "critical_path_ns": 7.5273,
+      "cells": 44918,
+      "area_um2": 377380.688
+    }
+  ],
+  "corners": {
+    "tt": 5.9473
+  }
+}

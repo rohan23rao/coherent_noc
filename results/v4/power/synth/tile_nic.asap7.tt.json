@@ -1,0 +1,46 @@
+{
+  "top": "tile_nic",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 13342,
+  "flops": 2753,
+  "area_um2": 1823.1706800000002,
+  "fanout_buffers": 159,
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 0.7371,
+  "critical_path": {
+    "start": "dir_vn1_valid_i",
+    "end": "dir_vn2_ready_o",
+    "levels": 13
+  },
+  "fmax_mhz": 1356.7,
+  "worst_stage_ns": 0.0698,
+  "worst_stage_fanout": 9,
+  "yosys_version": "0.70",
+  "yosys_seconds": 15.3,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "syn/out/tile_nic.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 0.7371,
+      "cells": 13342,
+      "area_um2": 1823.1706800000002
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 1.0703,
+      "cells": 13342,
+      "area_um2": 1821.4502400000001
+    }
+  ],
+  "corners": {
+    "tt": 0.7371,
+    "ss": 1.1042
+  }
+}
