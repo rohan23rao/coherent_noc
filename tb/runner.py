@@ -56,6 +56,32 @@ def lib(name: str) -> Path:
     return RTL_DIR / "lib" / f"{name}.sv"
 
 
+# Modules any block may instantiate. Added to every build, so a test's own
+# source list only has to name the block under test and its submodules.
+COMMON_SOURCES = [lib("clk_gate")]
+
+# Parameters that switch a feature for the whole design. Setting one of these
+# in the environment (`make test CLK_GATE_EN=0`) overrides it on every
+# toplevel that has it, so the whole suite runs with the feature off.
+SWITCHES = ("CLK_GATE_EN",)
+
+
+def _switch_overrides(toplevel: str, sources: list) -> dict:
+    """{parameter: value} for the switches set in the environment."""
+    wanted = {k: int(os.environ[k]) for k in SWITCHES if os.environ.get(k, "") != ""}
+    if not wanted:
+        return {}
+    import re
+    for s in sources:
+        text = Path(s).read_text()
+        m = re.search(r"^module\s+%s\b(.*?)\)\s*\(" % re.escape(toplevel), text,
+                      re.M | re.S)
+        if m:
+            return {k: v for k, v in wanted.items()
+                    if re.search(r"\bparameter\b[^;,)]*\b%s\b" % k, m.group(1))}
+    return {}
+
+
 def _build_dir(toplevel: str, parameters: dict | None) -> Path:
     key = repr(sorted((parameters or {}).items()))
     digest = hashlib.sha1(key.encode()).hexdigest()[:8]
@@ -70,7 +96,12 @@ def run(
     seed: int | None = None,
 ):
     """Build `toplevel` from `sources` and run the cocotb tests in `test_module`."""
-    parameters = parameters or {}
+    sources = list(sources) + [s for s in COMMON_SOURCES
+                               if Path(s) not in [Path(x) for x in sources]]
+    parameters = dict(parameters or {})
+    # a test that sets a switch itself keeps its value
+    for k, v in _switch_overrides(toplevel, sources).items():
+        parameters.setdefault(k, v)
     waves = os.environ.get("COCOTB_TRACE", "0") == "1"
 
     build_args = list(BUILD_ARGS)

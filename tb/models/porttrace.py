@@ -101,3 +101,29 @@ class PortTrace:
         self._flush()
         self.last = None
         self.f.close()
+
+
+def first_difference(path_a, path_b):
+    """First cycle on which two traces of the same ports differ, or None.
+
+    Returns (cycle, line of a, line of b). The headers have to match.
+    """
+    def cycles(path):
+        with open(path) as f:
+            for line in f:
+                if line.startswith("#"):
+                    yield line.rstrip()
+                    continue
+                rep, ins, outs = line.split()
+                for _ in range(int(rep)):
+                    yield (ins, outs)
+    n = 0
+    a, b = cycles(path_a), cycles(path_b)
+    while True:
+        x, y = next(a, None), next(b, None)
+        if x is None and y is None:
+            return None
+        if x != y:
+            return n, x, y
+        if not isinstance(x, str):
+            n += 1
