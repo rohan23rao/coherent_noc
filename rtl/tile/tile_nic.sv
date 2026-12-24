@@ -12,11 +12,16 @@
 //
 // A VC is released when the credit for its tail comes back, same as in the
 // router.
+//
+// The clock is gated when nothing is being packetized, reassembled or held
+// and no credit is owed. A message from the L1 or the directory, a flit or a
+// credit turns the clock on in the cycle it arrives.
 
 module tile_nic
   import coh_pkg::*;
 #(
-  parameter int unsigned TILE_ID = 0
+  parameter int unsigned TILE_ID = 0,
+  parameter bit          CLK_GATE_EN = 1'b1
 ) (
   input  logic                      clk,
   input  logic                      rst_n,
@@ -63,6 +68,22 @@ module tile_nic
   output logic                      credit_tail_o
 );
 
+  // ---- clock ----
+  // clk_g drives every flop below. With CLK_GATE_EN = 0 it is clk.
+  logic clk_g;
+  logic clk_en;
+
+  if (CLK_GATE_EN) begin : gen_clk_gate
+    clk_gate u_clk_gate (
+      .clk_i     (clk),
+      .en_i      (clk_en),
+      .test_en_i (1'b0),
+      .clk_o     (clk_g)
+    );
+  end else begin : gen_no_clk_gate
+    assign clk_g = clk;
+  end
+
   // ---- injection ----
   // One packetizer per vnet.
   coh_msg_t src_msg   [NUM_VNETS];
@@ -89,7 +110,7 @@ module tile_nic
   assign vn2_req = {dir_vn2_valid_i, l1_vn2_valid_i};
 
   rr_arbiter #(.N (2)) u_vn2_arb (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .req_i (vn2_req), .take_i (src_ready[2]),
     .gnt_o (vn2_gnt), .gnt_valid_o (vn2_gnt_valid), .gnt_idx_o ()
   );
@@ -109,7 +130,7 @@ module tile_nic
   for (genvar v = 0; v < int'(VCS_PER_PORT); v++) begin : gen_out_credit
     assign out_credit_ret[v] = credit_valid_i && (credit_vc_i == VC_SEL_W'(v));
     credit_counter #(.DEPTH (VC_DEPTH)) u_credit (
-      .clk (clk), .rst_n (rst_n),
+      .clk (clk_g), .rst_n (rst_n),
       .send_i (out_credit_send[v]), .credit_ret_i (out_credit_ret[v]),
       .credits_o (), .has_credit_o (out_has_credit[v])
     );
@@ -156,7 +177,7 @@ module tile_nic
   end
 
   rr_arbiter #(.N (NUM_VNETS)) u_inj_arb (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .req_i (inj_req), .take_i (1'b1),
     .gnt_o (), .gnt_valid_o (inj_gnt_valid), .gnt_idx_o (inj_gnt_idx)
   );
@@ -339,7 +360,7 @@ module tile_nic
   end
 
   // ---- sequential ----
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       out_vc_busy_q  <= '0;
       pend_tail_q    <= '0;
@@ -431,6 +452,26 @@ module tile_nic
       credit_tail_o  <= cr_is_tail;
     end
   end
+
+  // ---- clock enable ----
+  // A packet part way out, an assembled message waiting to be taken, a credit
+  // still owed, or the credit output register to clear. A packet part way in
+  // needs no clock until its next flit, and that flit turns the clock on.
+  logic busy;
+  always_comb begin
+    busy = credit_valid_o || (|pend_tail_q);
+    for (int unsigned n = 0; n < NUM_VNETS; n++) begin
+      if (pk_q[n] != P_IDLE) busy = 1'b1;
+    end
+    for (int unsigned v = 0; v < VCS_PER_PORT; v++) begin
+      if (rx_full_q[v] || (pend_body_q[v] != '0)) busy = 1'b1;
+    end
+  end
+  // The clock also runs while reset is asserted, so every flop sees a clock
+  // edge in reset and does not depend on the asynchronous reset alone.
+  assign clk_en = !rst_n || l1_vn0_valid_i || l1_vn2_valid_i ||
+                  dir_vn1_valid_i || dir_vn2_valid_i || flit_valid_i ||
+                  credit_valid_i || busy;
 
 `ifndef SYNTHESIS
   // a packet never changes vnet; checked where the vnet is chosen
