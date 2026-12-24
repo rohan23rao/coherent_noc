@@ -5,8 +5,8 @@ coroutines; one pytest function per file builds the top it needs and runs them.
 
 ## Tests
 
-23 test files in `tb/tests`: the 18 below and five for power gating, which
-have their own section. `bench_system.py` and `bench_power.py` are
+25 test files in `tb/tests`: the 18 below, five for power gating and two
+for the sleep policy, which have their own sections. `bench_system.py` and `bench_power.py` are
 benchmarks, not tests.
 
 | File | Top | Checks |
@@ -92,7 +92,7 @@ Five more files.
 | `test_power_invisible.py` | every port of every block, every cycle, the same with the controller built in and without it, as long as nobody asks for sleep |
 | `test_isolation_x.py` | in a four-state simulator, no X from an unpowered L1 gets past a clamp; and that the same run fails with the clamps removed |
 | `test_check_upf.py` | the UPF checker passes the real files and reports each of 21 broken ones |
-| `test_formal.py` | the proofs of the controller and of the clock gate pass, and fail on four broken versions of the controller and two of the gate |
+| `test_formal.py` | the proofs of the controller, of the clock gate and (v7) of the sleep policy pass, and fail on four broken versions of the controller, two of the gate and three of the policy |
 
 **An L1 without supply.** The RTL keeps its values when the "supply" is
 off, which would hide every bug power gating can have. While an L1 is off
@@ -137,6 +137,52 @@ lengths. The last test fails on an empty bin.
 behaviour of its inputs (the order of the four controls both ways, one
 control per step, a wake served within 15 cycles) and three of `clk_gate`.
 Nothing about the L1 or the protocol is proven.
+
+## Sleep policy
+
+Two more files.
+
+| file | what it checks |
+|---|---|
+| `test_unit_sleep_policy.py` | `sleep_policy` against a Python model of it on every cycle of 60,000 with random inputs, built with the counter's clock gate and without it; the gate stays closed for a busy core and is open in exactly the cycles the count has to change |
+| `test_sleep_policy.py` | on `system_top`: the cases below, a random run, and the liveness of the other tiles |
+
+The cases on the system:
+
+- a timeout of 0 never sleeps
+- with a timeout of 300 cycles the L1 leaves `RUN` 303 cycles after the
+  core's last response, reaches `OFF`, and the next request wakes it
+- a request restarts the count
+- a miss in flight is not idle time: a miss held back for longer than the
+  timeout does not end with the L1 on its way down
+- a request during the flush takes the sleep back
+
+The four-state check of the clamps (`test_isolation_x.py`) has one of its
+two tiles go down by its policy's timeout and not by a forced request, so
+the policy is in the run where the L1's outputs are X.
+
+**Random run.** 20,000 requests on all four tiles, in bursts, with each
+tile's timeout changed at random between never, 20, 100, 400 and 1,500
+cycles, and messages held back at random. Nobody tells a tile to sleep;
+the policies do. The power model, the single-writer check and the
+directory check at every clock stop are the ones of the power gating
+tests. In the run the results are from, 344 sleeps reached `OFF`, 131 were
+taken back on the way down, and the L1s were out of `RUN` 42% of the
+time.
+
+**The other tiles.** The same 10,000 requests twice from one seed, with no
+message held back and the liveness bounds the design ships with as
+assertions (1,000 cycles for a miss, 500 for a directory transaction). In
+one run tile 0 never sleeps. In the other it sleeps after 30 idle cycles,
+behind the slowest switch (255 cycles). The oldest miss on any tile is
+148 cycles in the first run and 132 in the second; the oldest directory
+transaction is 98 in both.
+
+**Formal.** Six properties of `sleep_policy` on a 4-bit counter, proven
+by induction on the build without the clock gate: a forced request passes
+through, a timeout of 0 never asks, a core request takes the request
+back, the block does not ask before the count is reached, it does ask
+once it is, and the count holds outside `RUN`. Four covers are reached.
 
 ## Table coverage
 
@@ -250,14 +296,25 @@ four stress mutations run with 8000 requests.
 | `pwr-clamps-open-before-reset-is-released` | the clamps open before reset is released | `test_pg_sleep_and_wake_empty` |
 | `pwr-core-requests-before-the-clamps-open` | the L1 may take core requests before the clamps open | `test_p3_core_request_in_every_power_state` |
 | `pwr-flush-before-the-l1-is-quiet` | the flush starts while a miss is still in flight | `test_pg_sleep_request_with_a_miss_in_flight` |
+| `policy-zero-is-a-timeout` | a timeout of 0 is read as zero cycles and not as never | `test_policy_timeout_zero_never_sleeps` |
+| `policy-counts-during-a-miss` | a core waiting for a miss is counted as idle | `test_policy_does_not_count_during_a_miss` |
+| `policy-request-does-not-take-the-request-back` | a core request does not take the sleep request away | `test_policy_sleeps_after_the_timeout` |
+| `policy-count-not-held-on-the-way-down` | the flush clears the count, which takes the request away | `test_policy_sleeps_after_the_timeout` |
+| `policy-gate-misses-the-clear` | the counter's clock gate does not open for a clear | `test_random_against_the_model` |
 
 R10 has no mutation: it is a measurement and has no arc to remove.
 
 ## Not covered
 
-- The formal proofs cover the power controller and the clock gate and
-  nothing else. Deadlock freedom, single-writer and the claim that no
-  message can reach an L1 that is off are argued and tested.
+- The formal proofs cover the power controller, the clock gate and the
+  sleep policy without its clock gate, and nothing else. Deadlock freedom,
+  single-writer and the claim that no message can reach an L1 that is off
+  are argued and tested.
+- A forward that waits for an L1 to wake cannot happen in this design,
+  because an L1 flushes before it goes down. The argument in power.md for
+  a design with retention, where it could, is not tested.
+- The sleep policy ran on one burst workload and on random traffic. Its
+  timeout is an input that the test bench sets.
 - The UPF was read by my own checker and by no other tool. Conformal Low
   Power, VC LP and power-aware commercial simulation were not run. I could
   not install OpenROAD to try its UPF reader.
