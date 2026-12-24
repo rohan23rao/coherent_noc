@@ -97,7 +97,29 @@ def stats(netlist, lib):
                 default=0)
     return {"clock_gates": len(gates),
             "flops_by_gate_depth": {str(k): v for k, v in sorted(flops.items())},
-            "max_gate_loads": worst}
+            "max_gate_loads": worst,
+            "root_gate_only": _root_only(insts, gates, loads, depth_of_net)}
+
+
+def _root_only(insts, gates, loads, depth_of_net):
+    """{register: flops} for the flops behind the module's gate and no other.
+
+    These get an edge on every cycle the block is awake. The register name
+    is the RTL name yosys kept on the flop, without the bit index.
+    """
+    out = {}
+    for net, ld in loads.items():
+        if depth_of_net[net] > 1:
+            continue
+        for i, _ in ld:
+            if i in gates or insts[i]["info"] is None:
+                continue
+            name = norm(insts[i]["name"]).lstrip("\\")
+            name = re.sub(r"_\$_\w*DFF\w*_.*$", "", name)      # yosys cell suffix
+            name = re.sub(r"(\[\d+\]|_\d+_?)+$", "", name)      # bit index
+            name = re.sub(r"\[\d+\]", "[]", name)              # array index
+            out[name] = out.get(name, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
 
 def saif_toggles(saif, wanted, scope="dut"):

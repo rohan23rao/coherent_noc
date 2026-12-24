@@ -367,6 +367,8 @@ def one_run(args, lib, design, period_ps):
         "max_clock_loads": args.max_clock_loads,
         "clock_gates": gates["clock_gates"],
         "flops_by_gate_depth": gates["flops_by_gate_depth"],
+        # registers whose only gate is the module's own, with their flop count
+        "root_gate_only": gates["root_gate_only"],
         "sram_clk_to_q_ps": PDKS[args.pdk]["sram_ps"][0],
         "sram_setup_ps": PDKS[args.pdk]["sram_ps"][1],
         "min_period_ns": round(achieved, 4) if achieved else None,
