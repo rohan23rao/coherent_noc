@@ -3,6 +3,8 @@
 
   pwr_ctrl   order of the power controls, legal transitions, bounded wake
   clk_gate   the gated clock has no glitch and is a whole pulse or none
+  sleep_policy  asks after the timeout and not before, 0 means never, a
+             core request takes the request away, held while not in RUN
 
 The RTL goes through sv2v first (the open-source yosys front end does not
 read the package), with the property module from formal/ next to it.
@@ -25,6 +27,7 @@ FORMAL = os.path.join(ROOT, "formal")
 TARGETS = {
     "pwr_ctrl": ["pkg/coh_pkg.sv", "pwr/pwr_ctrl.sv"],
     "clk_gate": ["lib/clk_gate.sv"],
+    "sleep_policy": ["lib/clk_gate.sv", "pwr/sleep_policy.sv"],
 }
 
 

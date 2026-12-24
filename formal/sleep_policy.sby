@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: aigsmt none
+cover: mode cover
+cover: depth 40
+
+[engines]
+prove: abc pdr
+cover: smtbmc --unroll z3
+
+[script]
+read_verilog -formal -sv sleep_policy.v
+prep -top sleep_policy_props
+
+[files]
+sleep_policy.v

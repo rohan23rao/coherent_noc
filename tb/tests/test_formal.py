@@ -1,8 +1,8 @@
 """The formal proofs, and a check that they can fail.
 
-scripts/formal.py proves the order of the power controls and the clock gate
-with SymbiYosys. Each proof is then run on a copy of the RTL with one thing
-broken; a proof that still passes there proves nothing.
+scripts/formal.py proves the order of the power controls, the clock gate and
+the sleep policy with SymbiYosys. Each proof is then run on a copy of the
+RTL with one thing broken; a proof that still passes there proves nothing.
 """
 
 import os
@@ -46,6 +46,12 @@ def test_clock_gate_is_proven():
     assert "assertions PASS, 4 of 4 covers reached" in log, log
 
 
+def test_sleep_policy_is_proven():
+    rc, log = formal("sleep_policy", SIM_DIR / "formal")
+    assert rc == 0, log
+    assert "assertions PASS, 4 of 4 covers reached" in log, log
+
+
 # (target, file, what is broken, text, replacement)
 BROKEN = [
     ("pwr_ctrl", "pwr/pwr_ctrl.sv", "clamp and reset in the same step",
@@ -75,6 +81,15 @@ BROKEN = [
     ("clk_gate", "lib/clk_gate.sv", "a latch open in the wrong phase",
      "if (!clk_i) begin",
      "if (clk_i) begin"),
+    ("sleep_policy", "pwr/sleep_policy.sv", "a timeout of 0 read as 0 cycles",
+     "assign reached = (timeout_i != '0) && (idle_q >= timeout_i);",
+     "assign reached = (idle_q >= timeout_i);"),
+    ("sleep_policy", "pwr/sleep_policy.sv", "the count cleared outside RUN",
+     "assign active = core_req_valid_i || (l1_run_i && !l1_quiet_i);",
+     "assign active = core_req_valid_i || !l1_quiet_i;"),
+    ("sleep_policy", "pwr/sleep_policy.sv", "asks one cycle early",
+     "assign reached = (timeout_i != '0) && (idle_q >= timeout_i);",
+     "assign reached = (timeout_i != '0) && (idle_q + 1'b1 >= timeout_i);"),
 ]
 
 
