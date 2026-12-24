@@ -37,3 +37,6 @@ sim/pwr_invisible/
 sim/fourstate/
 sim/formal/
 sim/upf/
+
+# Written by the sleep policy test
+sim/sleep_policy/
