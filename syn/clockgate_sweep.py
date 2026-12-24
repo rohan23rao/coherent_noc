@@ -55,6 +55,7 @@ def main():
                 "clock_gate_enable": s["critical_path"].get("clock_gate_enable"),
                 "replay_period_ps": 1000,
                 "power_w": {w: p[w]["total_w"] for w in WORKLOADS},
+                "leakage_w": {w: p[w]["total"]["leakage"] for w in WORKLOADS},
                 "clock_edges_delivered": {
                     w: p[w]["clock_gating"]["clock_edges_delivered"]
                     for w in WORKLOADS},
