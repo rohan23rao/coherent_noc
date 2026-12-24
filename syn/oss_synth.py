@@ -30,6 +30,17 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 WORK = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".work")
 
+# The yosys binary. Results from two yosys versions are not comparable, so the
+# version is written into every summary.
+YOSYS = os.environ.get("YOSYS", "yosys")
+
+
+def yosys_version():
+    r = subprocess.run([YOSYS, "-V"], capture_output=True, text=True)
+    m = re.search(r"Yosys (\S+)", r.stdout)
+    return m.group(1) if m else None
+
+
 # Elaboration parameters per top. Only values that differ from the module
 # default are listed: passing a default again through `-chparam` makes yosys
 # 0.33 derive a parameterised copy of a module that is also instantiated
@@ -233,7 +244,9 @@ def parse_stat(log):
         m = re.search(r"Chip area for (?:top )?module '\\?\S+': ([0-9.]+)", line)
         if m:
             area = float(m.group(1))
-        m = re.search(r"Number of cells:\s+(\d+)", line)
+        # yosys 0.33 prints "Number of cells: N", later versions "N <area> cells"
+        m = (re.search(r"Number of cells:\s+(\d+)", line)
+             or re.match(r"\s+(\d+)\s+\S+\s+cells$", line))
         if m:
             cells = int(m.group(1))
     return area, cells
@@ -244,8 +257,12 @@ def parse_flops(premap):
     if not os.path.exists(premap):
         return None
     txt = open(premap, errors="replace").read()
-    return sum(int(n) for n in re.findall(
-        r"^\s+\$_(?:S?DFF|DFFSR|DLATCH|SR)\S*\s+(\d+)", txt, re.M))
+    kinds = r"\$_(?:S?DFF|DFFSR|DLATCH|SR)\S*"
+    # name then count in yosys 0.33, count then name later
+    return (sum(int(n) for n in re.findall(
+                r"^\s+%s\s+(\d+)" % kinds, txt, re.M))
+            + sum(int(n) for n in re.findall(
+                r"^\s+(\d+)\s+%s\s*$" % kinds, txt, re.M)))
 
 
 def one_run(args, lib, design, period_ps):
@@ -259,7 +276,7 @@ def one_run(args, lib, design, period_ps):
                              args.abc_effort))
     t0 = time.time()
     log = os.path.join(outdir, "yosys.log")
-    r = run(["yosys", "-q", "-l", log, ys])
+    r = run([YOSYS, "-q", "-l", log, ys])
     wall = time.time() - t0
     text = open(log, errors="replace").read()
 
@@ -273,7 +290,7 @@ def one_run(args, lib, design, period_ps):
             f.write(yosys_script(design, args.top, lib, period_ps, outdir,
                                  args.max_fanout, args.flatten, "low"))
         t0 = time.time()
-        r = run(["yosys", "-q", "-l", log, ys])
+        r = run([YOSYS, "-q", "-l", log, ys])
         wall = time.time() - t0
         text = open(log, errors="replace").read()
 
@@ -311,6 +328,7 @@ def one_run(args, lib, design, period_ps):
                      if achieved and achieved > 0 else None),
         "worst_stage_ns": worst_stage,
         "worst_stage_fanout": worst_fanout,
+        "yosys_version": yosys_version(),
         "yosys_seconds": round(wall, 1),
         "liberty": os.path.basename(lib),
         "outdir": outdir,
