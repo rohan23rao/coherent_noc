@@ -11,7 +11,12 @@ What is copied, when it exists (<syn> is --syn, $SYN_OUT or syn/out):
   <syn>/power/<block>.<pdk>.json         -> results/<v>/power/<block>.<pdk>.json
   <traces>/<workload>/meta.json          -> results/<v>/power/workloads.json
   sim/gating/gate1/<case>/stats.json     -> results/<v>/gating.json
+  sim/power_gating/stats.json            -> results/<v>/sleep.json
   syn/out/clockgate_sweep.<pdk>.json     -> results/<v>/clockgate_sweep.<pdk>.json
+  <syn>/l1_iso.<pdk>.json                -> results/<v>/clamps.<pdk>.json
+
+The blocks are the four of a tile and, when they have been synthesized, the
+power controller and the isolation clamps.
 
 --power-baseline is for v4, whose benchmark and synthesis results are already
 in results/v4 from an older yosys. The netlists the power numbers come from
@@ -27,7 +32,7 @@ import os
 import shutil
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BLOCKS = ("l1_cache", "dir_ctrl", "router", "tile_nic")
+BLOCKS = ("l1_cache", "dir_ctrl", "router", "tile_nic", "pwr_ctrl", "l1_iso")
 
 
 def copy(src, dst):
@@ -63,6 +68,10 @@ def main():
         for p in sorted(glob.glob(os.path.join(syn, "power", f"{block}.*.json"))):
             copy(p, os.path.join(out, "power", os.path.basename(p)))
 
+    for p in sorted(glob.glob(os.path.join(syn, "l1_iso.*.json"))):
+        pdk = os.path.basename(p).split(".")[1]
+        copy(p, os.path.join(out, f"clamps.{pdk}.json"))
+
     metas = {}
     for m in sorted(glob.glob(os.path.join(args.traces, "*", "meta.json"))):
         meta = json.load(open(m))
@@ -90,6 +99,10 @@ def main():
             json.dump(gating, f, indent=1, sort_keys=True)
             f.write("\n")
         print("  ", os.path.relpath(dst, ROOT))
+
+    sleep = os.path.join(ROOT, "sim", "power_gating", "stats.json")
+    if os.path.exists(sleep) and not args.power_baseline:
+        copy(sleep, os.path.join(out, "sleep.json"))
 
 
 if __name__ == "__main__":

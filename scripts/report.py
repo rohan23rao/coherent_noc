@@ -24,6 +24,9 @@ import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BLOCKS = [("l1_cache", "L1 cache"), ("dir_ctrl", "L2 + directory"),
           ("router", "router"), ("tile_nic", "NIC")]
+# What power gating adds to a tile, always on. Counted in the tile's power
+# and cells from the version that has them.
+PWR_BLOCKS = [("pwr_ctrl", "power controller"), ("l1_iso", "isolation clamps")]
 STAGES = [("l1_request", "L1 request"), ("network_request", "network, request"),
           ("directory", "directory"), ("network_response", "network, response"),
           ("l1_fill", "L1 fill")]
@@ -70,7 +73,16 @@ def load():
             failed = set(open(fp).read().split())
             for k in [k for k in carried if k[0] in failed]:
                 del carried[k]
-        out[v] = {"bench": bench, "synth": dict(carried), "failed": failed}
+        clamps = {}
+        for p in glob.glob(os.path.join(d, "clamps.*.json")):
+            with open(p) as f:
+                clamps[os.path.basename(p).split(".")[1]] = json.load(f)
+        sleep = None
+        if os.path.exists(os.path.join(d, "sleep.json")):
+            with open(os.path.join(d, "sleep.json")) as f:
+                sleep = json.load(f)
+        out[v] = {"bench": bench, "synth": dict(carried), "failed": failed,
+                  "clamps": clamps, "sleep": sleep}
         # the same RTL with the yosys the later versions use: a row of its
         # own, and the starting point for what carries over from here
         again = glob.glob(os.path.join(d, "power", "synth", "*.json"))
@@ -82,7 +94,7 @@ def load():
                     carried[(block, pdk, corner)] = dict(json.load(f),
                                                          version=RESYNTH)
             out[RESYNTH] = {"bench": bench, "synth": dict(carried),
-                            "failed": set()}
+                            "failed": set(), "clamps": {}, "sleep": None}
     return out
 
 
@@ -124,16 +136,24 @@ def power_parts(rec, corner, workload, period_ns):
     return parts
 
 
-def tile_power(pv, pdk, corner, workload, period_ns, only=None):
-    """The four blocks added up (or the one named), by part."""
+def tile_power(pv, pdk, corner, workload, period_ns, only=None, off=()):
+    """The blocks of a tile added up (or the one named), by part.
+
+    The four blocks, and the power controller and the clamps in a version
+    that has them. A block named in off has no supply and counts as zero.
+    """
     tot = {"clock_seq": 0.0, "comb": 0.0, "leak": 0.0, "total": 0.0}
-    for blk, _ in BLOCKS:
+    for blk, _ in BLOCKS + PWR_BLOCKS:
         if only and blk != only:
             continue
         rec = pv["blocks"].get((blk, pdk))
+        if rec is None and (blk, _) in PWR_BLOCKS:
+            continue
         parts = rec and power_parts(rec, corner, workload, period_ns)
         if parts is None:
             return None
+        if blk in off:
+            continue
         for k in tot:
             tot[k] += parts[k]
     return tot
@@ -282,6 +302,179 @@ def array_table(pw, v, pdk="asap7", corner="tt"):
               + " | ".join(cols) + " |")
 
 
+# One sleep and one wake, cut at the marks the workload records.
+SLEEP_PHASES = [("filled", "sleep", "idle, 128 lines held"),
+                ("sleep", "clk_off", "flush"),
+                ("clk_off", "off", "clock off to supply off"),
+                ("off", "wake", "off"),
+                ("wake", "run", "wake to running"),
+                ("run", "refilled", "the 128 lines read again"),
+                ("refilled", "end", "idle, 128 lines held")]
+AWAKE_PHASES = [("filled", "sleep", "idle, 128 lines held"),
+                ("sleep", "wake", "idle, where the other run sleeps"),
+                ("run", "refilled", "the 128 lines read again"),
+                ("refilled", "end", "idle, 128 lines held")]
+SLEEP_KINDS = [("dirty", "128 lines in M"), ("clean", "128 lines in E")]
+
+
+def phase(pv, pdk, corner, workload, a, b, T):
+    """(cycles, tile parts, L1 parts, array accesses) of one phase, or None.
+
+    From supply off to the wake request the L1 has no supply and is counted
+    as zero. The netlist cannot show that: it has no supply pins.
+    """
+    key = f"{workload}:{a}:{b}"
+    off = ("l1_cache",) if (a, b) == ("off", "wake") else ()
+    tile = tile_power(pv, pdk, corner, key, T, off=off)
+    if tile is None:
+        return None
+    l1 = tile_power(pv, pdk, corner, key, T, only="l1_cache", off=off)
+    w = pv["workloads"][workload]
+    at = w["array_accesses_at"]
+    n = sum(at[b][k][d] - at[a][k][d] for k in ARRAYS for d in ("read", "write"))
+    return w["marks"][b] - w["marks"][a], tile, l1, n
+
+
+def sleep_phase_table(pw, v, workload, phases, pdk="asap7", corner="tt"):
+    """One run of a sleep workload, phase by phase."""
+    T = POWER_PERIOD[(pdk, corner)]
+    print("| phase | cycles | tile, mW | L1 alone, mW | tile energy, nJ |")
+    print("|---|---|---|---|---|")
+    for a, b, name in phases:
+        ph = phase(pw[v], pdk, corner, workload, a, b, T)
+        if ph is None:
+            return False
+        n, tile, l1, _ = ph
+        print(f"| {name} | {n:,} | {mw(tile['total'], 3)} | {mw(l1['total'], 3)} "
+              f"| {tile['total'] * n * T:.3f} |")
+    return True
+
+
+def break_even(pv, kind, pdk, corner, access_pj=0.0, leak_uw=0.0,
+               idle_is_leakage=False):
+    """Idle time after which sleeping uses less energy than staying awake.
+
+    Two runs over the same gap, which starts at the sleep request and ends
+    at the next core request, G cycles later. Both end when the slower one,
+    the run that slept, has read its 128 lines again.
+
+      slept:  flush, clock and supply off, off for the rest of the gap,
+              supply and clock on, the lines read again (128 misses)
+      awake:  idle for the gap, the lines read again (128 hits), idle until
+              the other run has finished
+
+    Each is a line in G. Returns the G where they cross, and the parts.
+    access_pj and leak_uw add the arrays under an assumption: energy per
+    access of an L1 or L2 array, and leakage of each of the L1's two arrays
+    while the L1 has a supply. idle_is_leakage counts an idle L1 as its
+    leakage alone, which is what one clock gate and a clock tree would
+    leave of it.
+    """
+    T = POWER_PERIOD[(pdk, corner)]
+    ph = {}
+    for run, phases in (("sleep", SLEEP_PHASES), ("awake", AWAKE_PHASES)):
+        for a, b, _ in phases:
+            r = phase(pv, pdk, corner, f"{run}_{kind}", a, b, T)
+            if r is None:
+                return None
+            ph[(run, a, b)] = r
+    energy = lambda k: ph[k][1]["total"] * ph[k][0] * T * 1e-9 \
+        + ph[k][3] * access_pj * 1e-12
+    cycles = lambda k: ph[k][0]
+    f, d = ("sleep", "sleep", "clk_off"), ("sleep", "clk_off", "off")
+    u, rs = ("sleep", "wake", "run"), ("sleep", "run", "refilled")
+    ra = ("awake", "run", "refilled")
+    p_off = ph[("sleep", "off", "wake")][1]["total"]
+    p_idle = ph[("awake", "sleep", "wake")][1]["total"]
+    if idle_is_leakage:
+        l1 = ph[("awake", "sleep", "wake")][2]
+        p_idle -= l1["total"] - l1["leak"]
+    x = ARRAYS["l1"] * leak_uw * 1e-6           # the L1's arrays, powered
+    s = T * 1e-9                                # seconds per cycle
+    transitions = energy(f) + energy(d) + energy(u)
+    a_s = transitions + energy(rs) - p_off * s * (cycles(f) + cycles(d)) \
+        + x * s * (cycles(f) + cycles(d) + cycles(u) + cycles(rs))
+    b_s = p_off * s
+    extra = cycles(u) + cycles(rs) - cycles(ra)
+    a_a = energy(ra) + (p_idle + x) * s * extra
+    b_a = (p_idle + x) * s
+    g = (a_s - a_a) / (b_a - b_s) if b_a > b_s else None
+    return {"cycles": g, "ns": g * T if g is not None else None,
+            "flush_nj": energy(f) * 1e9, "down_nj": energy(d) * 1e9,
+            "up_nj": energy(u) * 1e9, "refill_nj": energy(rs) * 1e9,
+            "reread_nj": energy(ra) * 1e9,
+            "cost_nj": (a_s - a_a) * 1e9,
+            "saved_uw": (b_a - b_s) / s * 1e6,
+            "flush_cycles": cycles(f), "down_cycles": cycles(d),
+            "up_cycles": cycles(u), "refill_cycles": cycles(rs),
+            "reread_cycles": cycles(ra), "extra_cycles": extra}
+
+
+def break_even_table(pw, v, pdk="asap7", corner="tt"):
+    """Break-even idle time, measured and under the array assumptions."""
+    print("| lines | what is counted | energy to sleep and come back, nJ "
+          "| saved while off, uW | break-even, cycles | break-even, us |")
+    print("|---|---|---|---|---|---|")
+    cases = [("standard cells, as measured", {}),
+             ("standard cells, idle L1 counted as leakage only",
+              {"idle_is_leakage": True})]
+    # the array numbers are placeholders for a 7 nm memory and say nothing
+    # about any other process
+    for e, l in zip(ARRAY_ACCESS_PJ, ARRAY_LEAK_UW) if pdk == "asap7" else ():
+        cases.append((f"as measured, plus arrays at {e} pJ per access, "
+                      f"{l} uW each", {"access_pj": e, "leak_uw": l}))
+    ok = False
+    for kind, name in SLEEP_KINDS:
+        for what, kw in cases:
+            r = break_even(pw[v], kind, pdk, corner, **kw)
+            if r is None:
+                continue
+            ok = True
+            g = (f"{r['cycles']:,.0f} | {r['ns'] / 1000:,.0f}"
+                 if r["cycles"] is not None else "never | never")
+            print(f"| {name} | {what} | {r['cost_nj']:.2f} "
+                  f"| {r['saved_uw']:.1f} | {g} |")
+    return ok
+
+
+PWR_STATES = ["RUN", "QUIESCE", "FLUSH", "DRAIN", "CLK_OFF", "ISO_ON", "RST_ON",
+              "SW_OFF", "OFF", "SW_ON", "CLK_ON", "RST_OFF", "ISO_OFF"]
+
+
+def sleep_cycle_tables(res, v):
+    """What the power gating test counted: flush, wake and request latency."""
+    st = res[v].get("sleep")
+    if not st:
+        return False
+    print("| the L1 holds | flush, cycles | drain, cycles "
+          "| sleep request to off, cycles | first load after waking, cycles |")
+    print("|---|---|---|---|---|")
+    for key, name in (("empty", "nothing"), ("full_S", "128 lines in S"),
+                      ("full_E", "128 lines in E"), ("full_M", "128 lines in M")):
+        x = st.get(key)
+        if x is None:
+            continue
+        print(f"| {name} | {x['flush_cycles']:,} | {x.get('drain_cycles', '')} "
+              f"| {x['down_cycles']:,} "
+              f"| {x.get('first_load_after_wake_cycles', '')} |")
+    print()
+    print("| switch delay, cycles | core request to RUN, cycles "
+          "| core request to response, cycles | the same miss awake, cycles |")
+    print("|---|---|---|---|")
+    for d in sorted(st["wake_latency"], key=int):
+        x = st["wake_latency"][d]
+        print(f"| {d} | {x['wake_to_run_cycles']} "
+              f"| {x['wake_to_response_cycles']} "
+              f"| {x['same_miss_awake_cycles']} |")
+    print()
+    lat = st["request_latency_by_state"]
+    print("| a load arrives in | " + " | ".join(f"`{s_}`" for s_ in PWR_STATES) + " |")
+    print("|---|" + "---|" * len(PWR_STATES))
+    print("| cycles to its response | "
+          + " | ".join(str(lat.get(s_, "")) for s_ in PWR_STATES) + " |")
+    return True
+
+
 def gated_versions(res):
     """Versions whose own netlists have clock gates."""
     return [v for v in res if any(
@@ -361,6 +554,19 @@ def sweep_table(v, pdk="asap7"):
     return True
 
 
+def tile_size(r, pdk="asap7"):
+    """(cells, flops) of one tile: the four blocks, and the power controller
+    and the clamps in a version that has them."""
+    blocks = [b for b, _ in BLOCKS]
+    if ("pwr_ctrl", pdk, "tt") in r["synth"]:
+        blocks.append("pwr_ctrl")
+    cells = sum(r["synth"][(b, pdk, "tt")]["cells"] for b in blocks)
+    flops = sum(r["synth"][(b, pdk, "tt")]["flops"] for b in blocks)
+    if pdk in r["clamps"]:
+        cells += r["clamps"][pdk]["cells"]
+    return cells, flops
+
+
 def summary_table(res):
     print("| | clock, ns | hit, cycles | miss, cycles | miss, ns "
           "| ops / 1000 cycles | M ops / s | cells | flops |")
@@ -376,8 +582,7 @@ def summary_table(res):
             row += ["no L1 netlist", f"{b['latency']['load_hit']['min']}",
                     f"{miss:.0f}", "", f"{ops:.0f}", "", "", ""]
         else:
-            cells = sum(r["synth"][(blk, "asap7", "tt")]["cells"] for blk, _ in BLOCKS)
-            flops = sum(r["synth"][(blk, "asap7", "tt")]["flops"] for blk, _ in BLOCKS)
+            cells, flops = tile_size(r)
             row += [f"{clk:.2f}", f"{b['latency']['load_hit']['min']}",
                     f"{miss:.0f}", f"{clk * miss:.1f}", f"{ops:.0f}",
                     f"{ops / clk:.0f}", f"{cells:,}", f"{flops:,}"]
@@ -565,6 +770,27 @@ def main():
             print(f"\n{v}, {pdk}: {100 * raw[0]:.1f}% to {100 * raw[1]:.1f}% of "
                   f"pins have simulated activity; {100 * net[0]:.1f}% to "
                   f"{100 * net[1]:.1f}% of the pins that are on a net")
+    for v in reversed(list(pw)):
+        if "sleep_dirty" not in pw[v]["workloads"]:
+            continue
+        for pdk, corner, what in (("asap7", "tt", "ASAP7, typical corner"),
+                                  ("asap7", "ss", "ASAP7, slow corner"),
+                                  ("sky130", "tt", "sky130, typical corner")):
+            T = POWER_PERIOD[(pdk, corner)]
+            for kind, name in SLEEP_KINDS:
+                for run, phases in (("sleep", SLEEP_PHASES),
+                                    ("awake", AWAKE_PHASES)):
+                    if phase(pw[v], pdk, corner, f"{run}_{kind}",
+                             *phases[0][:2], T) is None:
+                        continue
+                    print(f"\n{v}: {run}_{kind}, {name}, {what}, {T} ns clock\n")
+                    sleep_phase_table(pw, v, f"{run}_{kind}", phases, pdk, corner)
+            if break_even(pw[v], "dirty", pdk, corner) is not None:
+                print(f"\n{v}: break-even idle time, {what}, {T} ns clock\n")
+                break_even_table(pw, v, pdk, corner)
+        if v in res and res[v].get("sleep"):
+            print(f"\n{v}: cycles to sleep and to wake, from the power gating test\n")
+            sleep_cycle_tables(res, v)
     if a.plots:
         import matplotlib
         matplotlib.use("Agg")
