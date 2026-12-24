@@ -3,7 +3,8 @@
 What was done to the design to make it use less power, why each piece is
 safe, and what it cost. Two things are managed: the clocks of all four
 blocks of a tile (v5), and the supply of the private L1 (v6). The second is
-where the coherence protocol gets involved.
+where the coherence protocol gets involved. v7 adds the block that decides
+when to switch the L1 off, and measures whether any decision pays.
 
 The numbers are in [results.md](results.md); how they are measured is at
 the top of that file. What is a model and what is real is at the end of
@@ -463,7 +464,8 @@ bugs power gating has. Three things stand in for the missing supply.
    `scripts/check_x.py` converts the RTL with sv2v, with the outputs of an
    unpowered L1 driven to X, and runs `tb/fourstate/tb_iso_x.sv` in Icarus
    Verilog. Two L1s are switched off and on while the other tiles use
-   their banks and their old lines. No output of a clamp, no valid into the
+   their banks and their old lines; from v7 one of the two goes down by
+   its sleep policy. No output of a clamp, no valid into the
    mesh and no core response may be X on any cycle. The same test is then
    run with the clamps compiled out and has to fail.
 
@@ -630,12 +632,306 @@ that leakage 191,000. A larger cache, a leakier process or a hotter corner
 all move it the same way. The L1 here is 64 sets of 2 ways; its leakage is
 small because it is small.
 
+All of this is the worst case: a full L1, every line needed again by the
+same core. What a sleep costs on a workload, and what a policy makes of
+it, is under "Does any policy pay" below.
+
+## Sleep policy (v7)
+
+v6 gave the L1 a way to sleep and measured what one sleep costs. v7 is about
+who decides, and whether any decision pays on the workloads I have.
+
+### The states
+
+| state | what is off | what the L1 keeps | to enter | to leave | built |
+|---|---|---|---|---|---|
+| `RUN` | nothing | everything | | | yes |
+| `CLOCK_STOP` | the L1's clock | everything | 0 cycles | 0 cycles | yes, since v5 |
+| `RETENTION` | the supply, except to the state | lines and states | | | no |
+| `OFF` | the L1's clock and supply | nothing | 140 to 1,563 cycles, measured | 5 cycles + the switch | yes, since v6 |
+
+**`CLOCK_STOP` is the L1's own clock gate from v5.** The L1 is in it
+whenever it has no request, no miss in flight and no message, and it
+leaves in the cycle something arrives: the gate's enable is made from the
+valids on its inputs, so the edge that would have taken the message still
+takes it ("Waking loses nothing" above). It costs nothing to enter, so
+nothing has to decide. The L1 is in `CLOCK_STOP` in every idle cycle
+already. An L1 there uses 0.047 mW against 1.88 mW busy, at the typical
+corner.
+
+**`RETENTION` is left out.** I have no library data for it. The ASAP7 and
+sky130 libraries I use have no retention flop, and the L1's lines are in
+two SRAM arrays whose retention mode I would have to invent a leakage
+for. It would also be a different design, not this one with a number
+changed: an L1 that keeps its lines is still named in the directory, so
+it can be sent a forward while it has no clock and no full supply. That
+is the case the next section argues about.
+
+**`OFF` is v6.** The policy below decides when to ask for it.
+
+### Waking on a forward
+
+A forward for a line the L1 holds has to be answered by that L1. If the L1
+is not running, the forward waits at the head of VN1 until it is. What
+that means in each state:
+
+- `CLOCK_STOP`: the forward starts the clock in the cycle it arrives. It
+  does not wait.
+- `OFF`: there is no forward. The L1 gave every line back before it went
+  down and no directory entry names it ("Why no message can reach an L1
+  that is off" above). The only thing that waits for a wake is the tile's
+  own core.
+- `RETENTION`, if it existed: the forward would wait at the L1's VN1 input
+  for the wake, 5 cycles plus the switch.
+
+So in the design as built no message ever waits for a wake. Flushing
+first is what buys that: I pay for the flush and in return the protocol
+never sees a cache that is asleep.
+
+The argument for the case I did not build is short, and it is the same
+argument that makes VN1 safe everywhere else in this design. A message on
+VN1 may wait on an L1; the question is whether what it waits for can
+depend on it.
+
+1. Waking needs no message. The controller goes from `OFF` to `RUN` on
+   the switch's acknowledge and its own counter. Nothing on any network
+   is an input to that.
+2. VN2 never waits on VN1. Responses are always taken (protocol.md,
+   "Virtual networks"), so the data and the acknowledgements other tiles
+   wait for keep moving while a forward sits at this L1.
+3. So the wait ends, and it is as long as the wake: at most 260 cycles
+   with the slowest switch I model (255 cycles), 13 cycles with the 8-cycle
+   switch the benchmarks use.
+
+What other tiles could time out on is their miss (the MSHR bound, 1,000
+cycles) and a directory transaction (the TBE bound, 500 cycles). 260 is
+under both, but the bounds are not all slack: without any sleeping the
+oldest miss in the test below is 148 cycles and the oldest directory
+transaction 98. A forward that waited 260 cycles on top would leave a
+directory transaction at about 360 of 500. By the same sum a switch
+slower than about 400 cycles would need the bounds raised.
+
+**What I tested** is the built design, where the claim is stronger: other
+tiles do not wait at all. `test_policy_others_do_not_wait_for_a_sleeper`
+runs the same 10,000 requests twice from one seed, with the shipped
+bounds as assertions and the 255-cycle switch. In one run tile 0 never
+sleeps, in the other it sleeps whenever it has been idle for 30 cycles
+(10 times in the run).
+
+| | oldest miss, cycles | oldest directory transaction, cycles |
+|---|---|---|
+| tile 0 never sleeps | 148 | 98 |
+| tile 0 sleeps 10 times behind a 255-cycle switch | 132 | 98 |
+| bound | 1,000 | 500 |
+
+The waiting forward itself is argued, not tested: there is no state in
+this design in which it can happen.
+
+### The policy
+
+`rtl/pwr/sleep_policy.sv`, in the always-on domain, one per tile.
+
+- A 20-bit counter of idle cycles. It counts while the controller is in
+  `RUN`, the L1 is quiet (no request in the pipeline, no miss in flight)
+  and the core offers nothing. A core request clears it. A miss in flight
+  holds it at 0, so the time a miss takes is not idle time.
+- When the count reaches `sleep_timeout_i` the block asks the controller
+  to sleep. A timeout of 0 never asks.
+- The request is a flop. A core request takes it back the cycle after,
+  and the controller wakes on the core request itself, so the flop adds
+  no cycle to a wake.
+- Outside `RUN` the count holds. After a wake it starts again from the
+  first idle cycle.
+
+`sleep_req_i` still forces a sleep whatever the count says. The oracle
+below uses it.
+
+The timeout is an input, not a register with a bus behind it. There is no
+software in this project to write one.
+
+| | cells | flops | clock gates | clock, ns |
+|---|---|---|---|---|
+| ASAP7, typical | 138 | 21 | 2 | 0.398 |
+| sky130, typical | 156 | 21 | 2 | 3.184 |
+
+**The counter has its own clock gate**, and it is there because of a
+measurement. In the first version the 20 flops of the counter had a plain
+enable, and synthesis put a gate in front of them. A busy core clears the
+count in every cycle. The count is already 0, so nothing changes, but a
+clear is a write, the enable was high, and the gate was open in 98% of
+the cycles of a busy run. The block used 27.5 uW in a busy tile at the
+typical corner, more than twice the power controller, to hold a zero.
+
+I then asked for the clear only when the count is not 0. That changed
+nothing: writing 0 when the count is not 0 and keeping it when it is 0
+gives the same value as always writing 0, and synthesis reduced it to
+that. The power report moved by 0.1%. So the condition is
+now on the clock, in a `clk_gate` instance of the block's own, where it
+is structure and cannot be simplified away. Busy, the block now uses
+2.4 uW, the same as idle. `test_unit_sleep_policy` checks that the gate
+stays closed for a busy core and is open exactly when the count has to
+change.
+
+The tile's clock period does not change (1.11 ns; the policy is nowhere
+near it). With a timeout of 300 cycles the L1 leaves `RUN` 303 cycles
+after the core's last response. Awake, the policy adds no cycle to
+anything; `test_power_invisible` compares every port of the system
+with and without the controller and the policy built in.
+
+Formal: `formal/sleep_policy_props.sv` proves on a 4-bit counter, built
+without the clock gate, that a
+timeout of 0 never asks, that a core request takes the request back, that
+the block never asks before the count is reached, that it does ask when
+it is reached, and that the count holds outside `RUN`. Three broken
+versions each fail the proof. The build with the gate is compared with
+the same Python model as the build without it, cycle by cycle, in the
+unit test.
+
+### Does any policy pay
+
+**The workload.** `bursty`: five bursts of 400 requests per core over 256
+shared lines, with gaps of 100, 1,000, 10,000 and 100,000 cycles between
+them. All four tiles run the same policy. Five runs:
+
+- never sleep
+- timeout of 1,000, 5,000 and 20,000 cycles
+- an oracle that knows the gaps: it puts the L1s to sleep on the first
+  idle cycle of the 100,000-cycle gap, nowhere else, and starts the wake
+  14 cycles before the next burst so that the L1s are running when it
+  begins
+
+All five go through the power flow. Energy is the whole tile over the
+whole run, with the L1's leakage taken out for the cycles it had no
+supply. "Cycles for the bursts" is the time from the first request of
+each burst to its last response, summed.
+
+ASAP7, typical corner, 1.25 ns clock:
+
+| policy | sleeps | L1 off, share of the run | cycles for the bursts | slower by | tile energy, nJ | against never | energy x delay, against never |
+|---|---|---|---|---|---|---|---|
+| never sleep | 0 | 0% | 23,814 | | 238.3 | | |
+| timeout, 1,000 cycles | 2 | 79% | 23,741 | -0.3% | 241.1 | +1.2% | +0.9% |
+| timeout, 5,000 cycles | 2 | 73% | 23,764 | -0.2% | 241.7 | +1.4% | +1.2% |
+| timeout, 20,000 cycles | 1 | 59% | 23,695 | -0.5% | 238.0 | -0.1% | -0.6% |
+| oracle | 1 | 74% | 23,681 | -0.6% | 235.8 | -1.1% | -1.6% |
+
+ASAP7, slow corner (0.63 V, 100 C), 1.75 ns clock:
+
+| policy | tile energy, nJ | against never | energy x delay, against never |
+|---|---|---|---|
+| never sleep | 252.9 | | |
+| timeout, 1,000 cycles | 245.7 | -2.8% | -3.1% |
+| timeout, 5,000 cycles | 246.8 | -2.4% | -2.6% |
+| timeout, 20,000 cycles | 245.6 | -2.9% | -3.4% |
+| oracle | 242.1 | -4.3% | -4.8% |
+
+**At the typical corner nothing pays.** The oracle, which cannot be
+built, saves 1.1% of the tile's energy. The two short timeouts lose: they
+also sleep in the 10,000-cycle gap, which is too short. The 20,000-cycle
+timeout comes out even.
+
+**At the slow corner every policy saves 2% to 4%**, because the L1 leaks
+50 uW there against 3.7 uW at the typical corner.
+
+**The counter is not free.** Over the run the policy block uses 0.4 nJ
+when it never counts and 1.7 nJ with the 20,000-cycle timeout, because a
+20-bit counter runs through the gaps. The difference is half of what the
+oracle saves at the typical corner.
+
+**Break-even on this workload.** The oracle's run and the run that never
+sleeps differ by one sleep. From the two energies, with the saving per
+cycle from the v6 measurement:
+
+| | worst case: full L1, 128 lines in M, read again by the same core | burst workload, the 100,000-cycle gap |
+|---|---|---|
+| energy of one sleep over staying awake, typical | 16.3 nJ | 3.3 nJ |
+| energy of one sleep over staying awake, slow | 12.8 nJ | 2.2 nJ |
+| break-even idle time, typical | 279,573 cycles | 55,688 cycles |
+| break-even idle time, slow | 98,798 cycles | 17,026 cycles |
+| break-even if off saves only the L1's leakage, typical | 3,537,920 cycles | 695,746 cycles |
+| break-even if off saves only the L1's leakage, slow | 146,396 cycles | 24,870 cycles |
+
+![break-even idle time](img/break_even.png)
+
+(The worst case is 279,575 cycles in v6 and 279,573 here: the tile now
+includes the policy block.)
+
+A sleep costs a fifth as much here as in the worst case. The counts from
+tile 0 say why:
+
+| | never sleep | oracle |
+|---|---|---|
+| lines the L1 gave back in the gap | 0 | 84: 62 in S, 6 in E, 16 in M |
+| misses in the burst after the gap, of 400 requests | 292 | 313 |
+| evictions in the burst after the gap | 157 | 114 |
+| cycles for the burst after the gap | 4,586 | 4,453 |
+
+The L1 was two thirds full and most of it shared, so the flush is mostly
+PutS, which carries no data. And the lines were worth little: with four
+cores writing the same 256 lines, 292 of the 400 requests miss even when
+the L1 kept everything. Sleeping adds 21 misses.
+
+**Is the longest gap longer than the break-even?** Against the worst
+case, no: 280,000 cycles against a gap of 100,000. Against what this
+workload actually costs, yes at both corners, by a factor of 1.8 at the
+typical corner. But the 46.8 uW that makes it so is mostly the clock pins
+of the gate copies my flow leaves in an idle L1 (see "When it pays"
+above). If switching off saves the leakage and nothing else, the typical
+break-even on this workload is 696,000 cycles, seven times the longest
+gap, and every policy in the table loses, the oracle by 1.2%.
+
+So my answer for this design: at the typical corner, power gating the
+L1's logic does not pay on any workload I have, and the most a perfect
+policy could gain is 1% of the tile. Clock gating took the idle tile from
+56.4 mW to 0.19 mW. That was the right place to spend the effort. Power
+gating starts to pay where leakage is a real share: the slow, hot corner
+here, and any version of this cache where the arrays are counted.
+
+With the arrays at the largest of my placeholder values (129 uW of
+leakage each, 2.69 pJ per access; an assumption, not a measurement) the
+same five runs give -4.9%, -4.3%, -4.4% and -5.9% at the typical corner.
+
+### Slowdown and wake latency
+
+The bursts are not slower after a sleep. They are 0.2% to 0.6% faster.
+That surprised me, and I checked it against the counts above. An L1 that
+slept starts the burst empty, so it has free ways where the other run has
+to evict first: 114 evictions in the last burst against 157, for 21 more
+misses. I read the 133 cycles as that trade. It is a property of this
+workload, where a line in the L1 is likely to be stale anyway. In the
+worst case of v6, where one core reads its own 128 lines again, the same
+reads take 910 cycles after a sleep and 129 awake.
+
+The wake itself is 13 cycles with the 8-cycle switch, 16 ns at 1.25 ns.
+The first request of a burst sees it:
+
+| | first response of the last burst, cycles after the first request |
+|---|---|
+| never sleep | 3 |
+| any timeout: the L1 is off when the burst arrives | 35 |
+| oracle: the L1 was woken ahead of the burst, and is empty | 21 |
+
+### Why there is no adaptive policy
+
+The plan was a fixed timeout first and, if it did badly on the bursts, a
+predictor that guesses the next gap from the last few. A predictor cannot
+beat the oracle. The oracle is 0.9% of the tile's energy ahead of the
+20,000-cycle timeout at the typical corner and 1.4% at the slow corner,
+and at the typical corner all of it disappears if the idle L1 is counted
+at its leakage. I did not build hardware to chase that.
+
+What I would build instead, if the arrays were real and leaky enough to
+matter: the timeout as it is, set to the break-even time. Waiting as long
+as a sleep costs before paying for one is never worse than twice the
+oracle, whatever the gaps are (the ski rental argument).
+
 ## What is modelled and what is real
 
 Real, in the sense that it is RTL that synthesizes and is tested:
 
 - the clock gates of the four blocks and their enables
 - the controller, the clamps, the L1's flush walker and the L1 clock gate
+- the sleep policy and its counter's clock gate
 - the order of the controls, proven on the controller
 - the coherence behaviour of going to sleep and waking
 
@@ -659,10 +955,15 @@ Modelled:
 - clock gating: the gates are real library cells, but there is no clock
   tree. A gate with many loads is copied, and the copies' clock pins are
   most of the idle power that is left.
+- the sleep timeout: an input of the system that the test bench sets.
+  There is no register for it and no software to write one.
+- the oracle policy: the test bench, which knows the gaps.
 
 Not done:
 
 - place and route, so no power grid, no switch placement, no always-on
   routing
 - Conformal Low Power, VC LP, power-aware simulation
-- retention; the design does not need it
+- retention; the design does not need it, and I have no library data for
+  it
+- an adaptive sleep policy; the oracle says there is 1% to gain

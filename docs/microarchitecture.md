@@ -1,6 +1,6 @@
 # Microarchitecture
 
-Block by block, as of v6. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
+Block by block, as of v7. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
 
 ## Tile
 
@@ -154,6 +154,7 @@ on the always-on side:
 | module | what it is |
 |---|---|
 | `pwr_ctrl` | the controller: 13 states, 10 flops. Every control it drives is a flop and one changes per step |
+| `sleep_policy` | asks the controller for a sleep when the core has been idle for `sleep_timeout_i` cycles; 0 never asks. A 20-bit counter behind its own clock gate, and one flop for the request |
 | `clk_gate u_l1_clk_gate` | stops the L1's clock from outside the L1 |
 | `l1_iso` | one clamp per bit on every output of the L1, 691 bits, all to 0 |
 | `pwr_switch_model` | simulation only: the switch's acknowledge, a programmable number of cycles after its enable |
@@ -171,8 +172,13 @@ same messages and the same MSHR. It adds 2 flops. `quiet_o` says no core
 request is in flight, `flush_done_o` that the walk is over, and `idle_o`
 that nothing at all is left: no MSHR, no queued message, nothing arriving.
 
-`PWR_GATE_EN = 0` builds the tile without the controller, the gate and the
-clamps. The order of the steps, the reasons for it and the argument that
+`system_top` has one `sleep_timeout_i` and one `sleep_req_i` per tile.
+The first is the policy's timeout; the second asks for a sleep whatever
+the count says. The L1 wakes on a core request, or when neither of the
+two asks any more.
+
+`PWR_GATE_EN = 0` builds the tile without the controller, the policy, the
+gate and the clamps. The order of the steps, the reasons for it and the argument that
 no message can reach an L1 that is off are in [power.md](power.md).
 
 ## Clocks
