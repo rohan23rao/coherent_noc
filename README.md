@@ -13,8 +13,9 @@ microarchitecture three times to bring the clock period down.
 ![architecture](docs/img/arch.png)
 
 Simulated with Verilator and cocotb. Synthesized with yosys and abc and timed
-with OpenSTA on ASAP7 (7 nm predictive) and sky130. Synthesis only, no place
-and route.
+with OpenSTA on ASAP7 (7 nm predictive) and sky130. Power from OpenSTA with
+activity simulated on the mapped netlists. Synthesis only, no place and
+route.
 
 ## Results
 
@@ -36,6 +37,24 @@ and route.
 ![miss time](docs/img/miss_time.png)
 
 ![clock period](docs/img/clock_period.png)
+
+Power of one tile, ASAP7 typical corner (0.70 V, 25 C), 1.25 ns clock:
+
+| | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
+|---|---|---|---|---|---|
+| **v4** | 56.43 | 57.08 | 7.46 | 7.66 | 1048.9 |
+
+- **power**: from simulated activity on the mapped netlists of the four
+  blocks. Every version is measured at the same 1.25 ns clock. The clock
+  network is ideal, zero-delay simulation has no glitches, and the SRAM
+  arrays are not included.
+- **idle**: no core issues a request. **busy**: four cores fight over 16
+  lines.
+- **tile, L1 alone**: the L1 is 20% of the tile's cells and 13% of its
+  power. I give both so that a saving in the L1 is not read as a saving in
+  the tile.
+- The power numbers are from a second synthesis of v4 with a newer yosys
+  (1.10 ns, 226,680 cells), which is the baseline for anything after v4.
 
 How these are measured and what they leave out is in
 [docs/results.md](docs/results.md).
@@ -207,4 +226,10 @@ every table cell and every race, and the stress test fails if one stays
 empty. 17 mutations of the RTL, most of them one race arc removed, are each
 killed by a named test. Details in [docs/verification.md](docs/verification.md).
 
-No formal proofs and no gate-level simulation.
+The mapped netlist of each block is simulated for the power numbers:
+zero-delay, block level, with replayed traces. The inputs each block saw in
+the system simulation are replayed into its netlist and every output is
+compared with the RTL's on every cycle. It is not a gate-level simulation of
+the whole system and it has no timing in it.
+
+No formal proofs.
