@@ -12,12 +12,18 @@
 // credit for the tail flit, not until the tail is sent. That keeps a head from
 // reaching a downstream VC that still holds the previous packet, at the cost
 // of one credit round trip of occupancy per packet.
+//
+// The clock is gated for the whole router when it holds nothing: no buffered
+// flit, nothing in an output register, no turn to clear in the allocator. A
+// flit or a credit arriving turns the clock on in the cycle it arrives, so it
+// is registered at the same edge as with a free-running clock.
 
 module router
   import coh_pkg::*;
 #(
   parameter int unsigned MY_X = 0,
-  parameter int unsigned MY_Y = 0
+  parameter int unsigned MY_Y = 0,
+  parameter bit          CLK_GATE_EN = 1'b1
 ) (
   input  logic                                        clk,
   input  logic                                        rst_n,
@@ -37,6 +43,23 @@ module router
   input  logic  [NUM_PORTS-1:0]                       credit_tail_i
 );
 
+  // ---- clock ----
+  // clk_g drives every flop below. With CLK_GATE_EN = 0 it is clk.
+  logic clk_g;
+  logic clk_en;
+  logic sa_busy;
+
+  if (CLK_GATE_EN) begin : gen_clk_gate
+    clk_gate u_clk_gate (
+      .clk_i     (clk),
+      .en_i      (clk_en),
+      .test_en_i (1'b0),
+      .clk_o     (clk_g)
+    );
+  end else begin : gen_no_clk_gate
+    assign clk_g = clk;
+  end
+
   // ---- input units ----
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_req;
   logic  [NUM_PORTS-1:0][VCS_PER_PORT-1:0]              sa_head;
@@ -50,7 +73,7 @@ module router
       .MY_X (MY_X),
       .MY_Y (MY_Y)
     ) u_input_unit (
-      .clk            (clk),
+      .clk            (clk_g),
       .rst_n          (rst_n),
       .flit_valid_i   (flit_valid_i[p]),
       .flit_i         (flit_i[p]),
@@ -80,7 +103,7 @@ module router
       credit_counter #(
         .DEPTH (VC_DEPTH)
       ) u_credit (
-        .clk          (clk),
+        .clk          (clk_g),
         .rst_n        (rst_n),
         .send_i       (credit_send[o][v]),
         .credit_ret_i (credit_ret[o][v]),
@@ -90,7 +113,7 @@ module router
     end
   end
 
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       out_vc_busy_q <= '0;
     end else begin
@@ -113,7 +136,7 @@ module router
   logic [NUM_PORTS-1:0][NUM_PORTS-1:0] xbar_sel;
 
   switch_allocator u_sw_alloc (
-    .clk           (clk),
+    .clk           (clk_g),
     .rst_n         (rst_n),
     .req_i         (sa_req),
     .head_i        (sa_head),
@@ -125,7 +148,8 @@ module router
     .send_o        (credit_send),
     .claim_o       (out_vc_claim),
     .xbar_valid_o  (xbar_valid),
-    .xbar_sel_o    (xbar_sel)
+    .xbar_sel_o    (xbar_sel),
+    .busy_o        (sa_busy)
   );
 
   // ---- crossbar and registered outputs (ST) ----
@@ -140,7 +164,7 @@ module router
     .out_flit_o  (xbar_out_flit)
   );
 
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       flit_valid_o <= '0;
       flit_o       <= '0;
@@ -150,12 +174,22 @@ module router
     end
   end
 
+  // Something inside still has to change: a buffered flit to send, an output
+  // register to clear, a turn to hand back. Everything else here only moves
+  // when a flit or a credit comes in.
+  //
+  // The clock also runs while reset is asserted, so every flop sees a clock
+  // edge in reset and does not depend on the asynchronous reset alone.
+  logic busy;
+  assign busy   = (|sa_req) || (|flit_valid_o) || (|credit_valid_o) || sa_busy;
+  assign clk_en = !rst_n || (|flit_valid_i) || (|credit_valid_i) || busy;
+
 `ifndef SYNTHESIS
   // input port whose packet holds each output VC, one-hot; only the checks
   // below read it
   logic [NUM_PORTS-1:0][VCS_PER_PORT-1:0][NUM_PORTS-1:0] out_vc_owner_q;
 
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       out_vc_owner_q <= '0;
     end else begin

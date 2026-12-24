@@ -48,7 +48,10 @@ module switch_allocator
 
   // crossbar control, [output port][input port], one-hot or zero
   output logic [NUM_PORTS-1:0]                                  xbar_valid_o,
-  output logic [NUM_PORTS-1:0][NUM_PORTS-1:0]                   xbar_sel_o
+  output logic [NUM_PORTS-1:0][NUM_PORTS-1:0]                   xbar_sel_o,
+
+  // a turn register still has to clear; the router keeps the clock on
+  output logic                                                  busy_o
 );
 
   // ---- whose turn it is on each output VC ----
@@ -120,6 +123,8 @@ module switch_allocator
       end
     end
   end
+
+  assign busy_o = |blocked_q;
 
   // ---- eligibility, for every input VC, before stage 1 ----
   // The stage-1 pointer only advances on a taken grant. A VC that cannot send
