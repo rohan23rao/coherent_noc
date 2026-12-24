@@ -9,6 +9,9 @@
 // off the other tiles read and write lines whose home is tile 0, among them
 // the line tile 0 wrote. Then tile 0 wakes and reads the line back.
 //
+// Tile 0 is told to sleep. Tile 2 is given an idle timeout and goes down by
+// its own sleep policy, which reads the L1's status through the clamps.
+//
 // Every cycle, for every tile:
 //   - no output of the clamp module is X, and all are 0 while isolated
 //   - no valid, ready or state output of the tile is X
@@ -43,6 +46,7 @@ module tb_iso_x;
   logic [N-1:0][3:0] resp_tag;
   logic [N-1:0][31:0] resp_rdata;
   logic [N-1:0]      sleep_req = '0;
+  logic [N-1:0][19:0] sleep_timeout = '0;
   logic [N-1:0][3:0] pwr_state;
 
   system_top #(.MEM_LINES (1024)) dut (
@@ -52,7 +56,8 @@ module tb_iso_x;
     .core_be_i (be), .core_tag_i (tag),
     .core_resp_valid_o (resp_valid), .core_resp_tag_o (resp_tag),
     .core_resp_rdata_o (resp_rdata),
-    .sleep_req_i (sleep_req), .pwr_state_o (pwr_state), .sw_delay_i (8'd3),
+    .sleep_req_i (sleep_req), .sleep_timeout_i (sleep_timeout),
+    .pwr_state_o (pwr_state), .sw_delay_i (8'd3),
     .hold_vn0_i ('0), .hold_vn1_i ('0), .hold_vn2_i ('0), .hold_vn2_dir_i ('0),
     .dbg_set_i ('0), .dbg_state_o (), .dbg_tag_o (), .dbg_mshr_valid_o (),
     .dbg_dir_set_i ('0), .dbg_dir_way_i ('0), .dbg_dir_meta_o ()
@@ -234,15 +239,15 @@ module tb_iso_x;
     expect_load(1, addr_of(1, 7, 3), 32'hBADC0DE3);
     repeat (50) @(negedge clk);
 
-    // a second tile goes down while the first is still off
-    sleep_req[2] = 1'b1;
+    // a second tile goes down while the first is still off, by its policy
+    sleep_timeout[2] = 20'd30;
     until_state(2, PWR_OFF);
     expect_load(3, addr_of(1, 7, 3), 32'hBADC0DE3);
 
     // tile 0 wakes on its own core's request
     expect_load(0, addr_of(1, 7, 3), 32'hBADC0DE3);
-    sleep_req[0] = 1'b0;
-    sleep_req[2] = 1'b0;
+    sleep_req[0]     = 1'b0;
+    sleep_timeout[2] = '0;
     until_state(0, PWR_RUN);
     until_state(2, PWR_RUN);
     expect_load(0, addr_of(0, 5, 1), 32'hC0FFEE01);
