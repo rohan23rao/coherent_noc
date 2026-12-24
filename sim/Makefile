@@ -57,7 +57,7 @@ WAIVERS := $(ROOT)/lint/waivers.vlt
 # Extra waivers for the per-module pass only.
 WAIVERS_PERFILE := $(ROOT)/lint/waivers_perfile.vlt
 
-.PHONY: all lint lint-rtl lint-style lint-libs lint-slang lint-synth lint-synth-bb lint-scale test bench waves mutate print-rtl-srcs clean help
+.PHONY: all lint lint-rtl lint-style lint-libs lint-slang lint-synth lint-synth-bb lint-scale test bench power-trace waves mutate print-rtl-srcs clean help
 
 all: lint test
 
@@ -172,6 +172,11 @@ endif
 bench:
 	@cd $(TB_DIR) && $(PYTEST) tests/bench_system.py -v -o python_files='bench_*.py'
 
+# Port traces for the power flow: one simulation per workload, written to
+# sim/power/. `make power-trace WORKLOAD=<name>` records one.
+power-trace:
+	@cd $(TB_DIR) && $(if $(WORKLOAD),WORKLOAD=$(WORKLOAD),) \
+	  $(PYTEST) tests/bench_power.py -v -o python_files='bench_*.py'
 
 # ---- mutate ----
 # Each mutation is a one-line RTL edit plus the test that has to fail on it.
@@ -195,6 +200,8 @@ help:
 	@echo "make test TEST=<name>     run tests matching <name>"
 	@echo "make waves TEST=<name>    run <name> and keep the waveform"
 	@echo "make mutate               run the mutation set"
+	@echo "make bench                latency and throughput, to sim/bench.json"
+	@echo "make power-trace          record the power workloads, to sim/power/"
 	@echo "make lint-synth           elaborate with SYNTHESIS defined"
 	@echo "make lint-synth-bb        the same, with the syn/ black boxes substituted"
 	@echo "make lint-scale           elaborate at 8, 16 and 64 tiles"
