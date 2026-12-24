@@ -51,6 +51,14 @@
 // the clock on. A request, a forward or a response turns the clock on in the
 // cycle it arrives, so it is registered at the same edge as with a
 // free-running clock.
+//
+// Before the cache is powered off it gives every line back. quiesce_i stops
+// new core requests. flush_i then starts a walker that goes through the 64
+// sets as a request at the head of the core pipeline, one that asks for
+// nothing and evicts whatever it finds: the same Put, the same eviction MSHR
+// and the same writeback buffer as an eviction that makes room for a miss.
+// Forwards and invalidations are served throughout, so a flush is just a
+// burst of evictions as far as the protocol can tell.
 
 module l1_cache
   import coh_pkg::*;
@@ -73,6 +81,13 @@ module l1_cache
   output logic                        core_resp_valid_o,
   output logic [CORE_TAG_W-1:0]       core_resp_tag_o,
   output logic [WORD_W-1:0]           core_resp_rdata_o,
+
+  // from the power controller
+  input  logic                        quiesce_i,     // take no core request
+  input  logic                        flush_i,       // evict every line
+  output logic                        quiet_o,       // no core request in flight
+  output logic                        flush_done_o,  // walked every set
+  output logic                        idle_o,        // nothing in flight at all
 
   // VN0 out: requests to the home directory
   output logic                        vn0_valid_o,
@@ -336,9 +351,10 @@ module l1_cache
       default: begin
         vn2_event = EV_INV_ACK;
         // guarded on valid: the idle bus is all zeros and message type 0 is a
-        // legal VN0 encoding
+        // legal VN0 encoding. Guarded on reset: a cache without supply is
+        // held in reset and its registers mean nothing.
 `ifndef SYNTHESIS
-        if (vn2_valid_q) begin
+        if (vn2_valid_q && rst_n) begin
           $error("l1_cache: tile %0d got VN2 message type %0d", tile_id_i, vn2_msg_q.msg_type);
         end
 `endif
@@ -493,7 +509,7 @@ module l1_cache
       default: begin
         vn1_event = EV_INV;
 `ifndef SYNTHESIS
-        if (vn1_buf_valid_q) begin
+        if (vn1_buf_valid_q && rst_n) begin
           $error("l1_cache: tile %0d got VN1 message type %0d", tile_id_i, vn1_buf_q.msg_type);
         end
 `endif
@@ -550,6 +566,17 @@ module l1_cache
   logic [WORD_W-1:0]      s1_wdata_q;
   logic [BE_W-1:0]        s1_be_q;
   logic [CORE_TAG_W-1:0]  s1_tag_q;
+
+  // Flush walker. While s1_flush_q is set the head is not a core request but
+  // the walker looking at the set in s1_addr_q.
+  logic                   s1_flush_q;
+  logic                   fl_done_q;
+  logic                   fl_start;
+  logic                   fl_step;
+  logic                   fl_last;
+  logic                   fl_clean;
+  logic [L1_WAY_W-1:0]    fl_way;
+  logic                   no_data_mshr;
 
   logic                   nx_valid_q;
   logic [ADDR_W-1:0]      nx_addr_q;
@@ -608,7 +635,8 @@ module l1_cache
   logic                   core_fire;
   logic                   s0_for_head;
 
-  assign core_req_ready_o = !nx_valid_q && !(head_valid_q && !mshr_alloc_ready);
+  assign core_req_ready_o = !quiesce_i && !s1_flush_q &&
+                            !nx_valid_q && !(head_valid_q && !mshr_alloc_ready);
   assign core_fire        = core_req_valid_i && core_req_ready_o;
 
   // every select here comes from a flop, so the array address does not wait
@@ -654,7 +682,8 @@ module l1_cache
       if (s1_hit_way[w]) s1_hit_idx = L1_WAY_W'(w);
     end
   end
-  assign s1_hit   = |s1_hit_way;
+  // the walker has no line of its own, so it never hits
+  assign s1_hit   = !s1_flush_q && (|s1_hit_way);
   // the array holds transient states too, so this is the line's state whether
   // it is stable, filling or upgrading
   assign s1_state = s1_hit ? row_state_q[ROW_S1][s1_hit_idx] : L1_I;
@@ -674,10 +703,25 @@ module l1_cache
     end
   end
 
+  // the walker's victim: the lowest way of its set that still holds a line
+  always_comb begin
+    fl_clean = 1'b1;
+    fl_way   = '0;
+    for (int unsigned w = L1_WAYS; w > 0; w--) begin
+      if (row_state_q[ROW_S1][w - 1] != L1_I) begin
+        fl_clean = 1'b0;
+        fl_way   = L1_WAY_W'(w - 1);
+      end
+    end
+  end
+
   always_comb begin
     s1_victim    = L1_WAY_W'(row_plru_q[ROW_S1]);
     s1_victim_ok = 1'b0;
-    if (!set_reserved[L1_WAY_W'(row_plru_q[ROW_S1])]) begin
+    if (s1_flush_q) begin
+      s1_victim    = fl_way;
+      s1_victim_ok = 1'b1;
+    end else if (!set_reserved[L1_WAY_W'(row_plru_q[ROW_S1])]) begin
       s1_victim    = L1_WAY_W'(row_plru_q[ROW_S1]);
       s1_victim_ok = 1'b1;
     end else begin
@@ -813,6 +857,7 @@ module l1_cache
                      !victim_busy && mshr_alloc_ready && vn0_q_wr_ready;
   // a way the forward handler has still to read is not claimed for a new line
   assign s1_alloc  = s1_valid_q && s1_needs_txn && !s1_evict && !s2_hold &&
+                     !s1_flush_q &&
                      (s1_is_upgrade ||
                       (s1_victim_ok && !needs_evict && !victim_is_vn1_line)) &&
                      !s1_coh_conflict &&
@@ -820,7 +865,26 @@ module l1_cache
   // The head leaves when it was answered or got its own transaction. A request
   // that only triggered an eviction stays: the Put frees the way and the retry
   // takes it.
-  assign s1_done  = s1_resp || s1_alloc;
+  //
+  // The walker leaves a set when every way in it is invalid. The controller
+  // starts it once quiet_o says no core request is left anywhere, so that
+  // every line it meets is in a stable state and no new line can appear
+  // behind it. a_flush_starts_quiet holds the controller to that.
+  always_comb begin
+    no_data_mshr = 1'b1;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      if (mshr[i].valid && !mshr[i].is_evict) no_data_mshr = 1'b0;
+    end
+  end
+  assign fl_step  = s1_flush_q && s1_valid_q && fl_clean && !s2_hold;
+  assign fl_last  = (s1_set == L1_IDX_W'(L1_SETS - 1));
+  assign fl_start = flush_i && !fl_done_q && !s1_flush_q;
+
+  assign s1_done  = s1_resp || s1_alloc || fl_step;
+
+  assign quiet_o      = !head_valid_q && !nx_valid_q && no_data_mshr &&
+                        !core_resp_valid_o;
+  assign flush_done_o = fl_done_q;
 
   assign s0_issue = array_free && (s0_for_head || nx_valid_q || core_fire);
 
@@ -1143,6 +1207,7 @@ module l1_cache
   always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       head_valid_q <= 1'b0;
+      s1_flush_q <= 1'b0; fl_done_q <= 1'b0;
       s1_valid_q <= 1'b0; s1_addr_q <= '0; s1_op_q <= OP_LD;
       s1_wdata_q <= '0; s1_be_q <= '0; s1_tag_q <= '0;
       nx_valid_q <= 1'b0; nx_addr_q <= '0; nx_op_q <= OP_LD;
@@ -1326,6 +1391,20 @@ module l1_cache
             s1_be_q <= core_be_i; s1_tag_q <= core_tag_i;
           end
         end
+        // ---- flush walker: first set, next set, or done ----
+        if (fl_start) begin
+          head_valid_q <= 1'b1;
+          s1_flush_q   <= 1'b1;
+          s1_addr_q    <= '0;
+          s1_op_q      <= OP_LD;
+        end else if (fl_step && !fl_last) begin
+          head_valid_q <= 1'b1;
+          s1_addr_q    <= ADDR_W'(s1_set + L1_IDX_W'(1)) << IDX_LSB;
+        end else if (fl_step) begin
+          head_valid_q <= 1'b0;
+          s1_flush_q   <= 1'b0;
+          fl_done_q    <= 1'b1;
+        end
       end else if (core_fire) begin
         nx_valid_q <= 1'b1;
         nx_addr_q <= core_addr_i; nx_op_q <= core_op_i; nx_wdata_q <= core_wdata_i;
@@ -1336,6 +1415,17 @@ module l1_cache
       // it was for the request that ends up at the head: the head itself, or
       // the one behind a head that finished.
       s1_valid_q <= s0_issue && (!s1_valid_q || s1_done);
+
+      // The controller took the flush back: the walker gives up the head
+      // where it stands. Evictions it started finish like any other.
+      if (!flush_i) begin
+        fl_done_q <= 1'b0;
+        if (s1_flush_q) begin
+          head_valid_q <= 1'b0;
+          s1_flush_q   <= 1'b0;
+          s1_valid_q   <= 1'b0;
+        end
+      end
     end
   end
 
@@ -1347,6 +1437,9 @@ module l1_cache
   //
   // A miss that is waiting for the network needs no clock: the response turns
   // it on. An MSHR only counts as work once it is done and has to retire.
+  //
+  // A flush that has not finished is work, and so is one that was taken back
+  // and still has its done flag to clear.
   logic busy;
   always_comb begin
     busy = head_valid_q || nx_valid_q || vn1_buf_valid_q || vn2_valid_q ||
@@ -1359,7 +1452,21 @@ module l1_cache
   // The clock also runs while reset is asserted, so every flop sees a clock
   // edge in reset and does not depend on the asynchronous reset alone.
   assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i || vn2_valid_i ||
-                  busy;
+                  (flush_i != fl_done_q) || busy;
+
+  // Nothing left that could still send, receive or change: the condition for
+  // stopping the clock for good.
+  logic any_mshr;
+  always_comb begin
+    any_mshr = 1'b0;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      if (mshr[i].valid) any_mshr = 1'b1;
+    end
+  end
+  // A message arriving this cycle is not in any register yet, so it counts
+  // here by its valid. The writeback buffer needs no term of its own: an
+  // entry belongs to an eviction MSHR and is released with it.
+  assign idle_o = !busy && !any_mshr && !vn1_valid_i && !vn2_valid_i;
 
   always_comb begin
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
@@ -1377,6 +1484,28 @@ module l1_cache
   a_s1_needs_head : assert property (@(posedge clk) disable iff (!rst_n)
     s1_valid_q |-> head_valid_q)
     else $error("l1_cache: tile %0d S1 valid with no request at the head", tile_id_i);
+
+  a_flush_starts_quiet : assert property (@(posedge clk) disable iff (!rst_n)
+    fl_start |-> (quiesce_i && quiet_o))
+    else $error("l1_cache: tile %0d flush started with a core request in flight", tile_id_i);
+
+  a_walker_owns_head : assert property (@(posedge clk) disable iff (!rst_n)
+    s1_flush_q |-> (head_valid_q && !nx_valid_q && no_data_mshr))
+    else $error("l1_cache: tile %0d flush walker without the head to itself", tile_id_i);
+
+  // the eviction path assumes a stable victim; the walker must only meet those
+  a_walker_sees_stable : assert property (@(posedge clk) disable iff (!rst_n)
+    (s1_flush_q && s1_valid_q) |->
+      (is_stable_l1(row_state_q[ROW_S1][0]) && is_stable_l1(row_state_q[ROW_S1][1])))
+    else $error("l1_cache: tile %0d flush walker met a transient line at set %0d", tile_id_i, s1_set);
+
+  a_wb_has_owner : assert property (@(posedge clk) disable iff (!rst_n)
+    (wb_valid_q != '0) |-> any_mshr)
+    else $error("l1_cache: tile %0d writeback buffer entry with no eviction", tile_id_i);
+
+  a_no_request_while_quiesced : assert property (@(posedge clk) disable iff (!rst_n)
+    quiesce_i |-> !core_fire)
+    else $error("l1_cache: tile %0d took a core request while quiesced", tile_id_i);
 
   a_nx_behind_head : assert property (@(posedge clk) disable iff (!rst_n)
     nx_valid_q |-> head_valid_q)
