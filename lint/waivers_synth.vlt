@@ -11,6 +11,11 @@ lint_off -rule UNUSEDPARAM -file "*mshr_file.sv" -match "*TIMEOUT*"
 // tbe_file: TIMEOUT is only read by a_tbe_liveness.
 lint_off -rule UNUSEDPARAM -file "*tbe_file.sv" -match "*TIMEOUT*"
 
+// mshr_file, tbe_file: the free-running clock is only used by the age
+// counters and the assertions. The entries are on the gated clock.
+lint_off -rule UNUSEDSIGNAL -file "*mshr_file.sv" -match "*'clk'*"
+lint_off -rule UNUSEDSIGNAL -file "*tbe_file.sv" -match "*'clk'*"
+
 // coh_pkg: AGE_W is the width of the age counters those two assertions read.
 lint_off -rule UNUSEDPARAM -file "*coh_pkg.sv" -match "*AGE_W*"
 

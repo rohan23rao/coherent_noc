@@ -22,6 +22,7 @@ TOP        ?= system_top
 RTL_SRCS := \
 	$(RTL_DIR)/pkg/coh_pkg.sv \
 	$(RTL_DIR)/lib/reset_sync.sv \
+	$(RTL_DIR)/lib/clk_gate.sv \
 	$(RTL_DIR)/lib/rr_arbiter.sv \
 	$(RTL_DIR)/lib/credit_counter.sv \
 	$(RTL_DIR)/lib/fifo.sv \
@@ -104,7 +105,7 @@ lint-style:
 
 # Lint each module as its own top as well, so a module nothing instantiates
 # yet is still fully checked.
-LIB_MODULES := reset_sync rr_arbiter credit_counter fifo skid_buffer sram_1rw msg_hold
+LIB_MODULES := reset_sync clk_gate rr_arbiter credit_counter fifo skid_buffer sram_1rw msg_hold
 NOC_MODULES := route_compute crossbar input_unit switch_allocator router noc_top mem_model mshr_file l1_coh_fsm dir_coh_fsm l1_cache l2_bank tbe_file dir_ctrl tile_nic tile_top
 
 # Second SystemVerilog front end. Skipped with a notice if slang is not
