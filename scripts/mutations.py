@@ -15,6 +15,10 @@ NIC = "rtl/tile/tile_nic.sv"
 RACE_TESTS = "tests/test_races.py"
 STRESS_TESTS = "tests/test_stress.py"
 NOC_SYSTEM_TESTS = "tests/test_protocol_noc.py"
+ROUTER = "rtl/noc/router.sv"
+CLK_GATE = "rtl/lib/clk_gate.sv"
+GATING_TESTS = "tests/test_clock_gating.py"
+CLK_GATE_TESTS = "tests/test_unit_clk_gate.py"
 
 MUTATIONS = [
     dict(
@@ -334,6 +338,169 @@ MUTATIONS = [
         test=STRESS_TESTS,
         case="test_stress_l2_capacity_pressure",
         env={"STRESS_REQUESTS": "8000"},
+    ),
+]
+
+# Clock gating. Each of these removes one reason for a clock to be on, or
+# breaks the gate itself. race="-": they are not protocol races.
+MUTATIONS += [
+    dict(
+        name="gate-open-while-clock-high",
+        race="-",
+        file=CLK_GATE,
+        why="A latch that is open while the clock is high lets an enable "
+            "that changes mid-cycle start or cut a pulse.",
+        find="""    if (!clk_i) begin""",
+        replace="""    if (clk_i) begin""",
+        test=CLK_GATE_TESTS,
+        case="test_enable_rising_while_high_gives_no_partial_pulse",
+    ),
+    dict(
+        name="gate-without-latch",
+        race="-",
+        file=CLK_GATE,
+        why="An AND gate alone passes every glitch on the enable to the "
+            "clock while the clock is high.",
+        find="""  assign clk_o = clk_i && en_q;""",
+        replace="""  assign clk_o = clk_i && (en_i || test_en_i);""",
+        test=CLK_GATE_TESTS,
+        case="test_enable_falling_while_high_does_not_cut_the_pulse",
+    ),
+    dict(
+        name="gate-nic-ignores-flit",
+        race="-",
+        file=NIC,
+        why="A flit that arrives at an idle network interface has to turn "
+            "its clock on in the same cycle, or the flit is gone.",
+        find="""                  dir_vn1_valid_i || dir_vn2_valid_i || flit_valid_i ||
+                  credit_valid_i || busy;""",
+        replace="""                  dir_vn1_valid_i || dir_vn2_valid_i ||
+                  credit_valid_i || busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-nic-ignores-credit",
+        race="-",
+        file=NIC,
+        why="A credit that returns to an idle network interface is lost, "
+            "and after four the virtual channel never sends again.",
+        find="""                  dir_vn1_valid_i || dir_vn2_valid_i || flit_valid_i ||
+                  credit_valid_i || busy;""",
+        replace="""                  dir_vn1_valid_i || dir_vn2_valid_i || flit_valid_i ||
+                  busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-nic-stops-with-message-waiting",
+        race="-",
+        file=NIC,
+        why="An assembled message that the L1 or the directory has not "
+            "taken yet is work: with the clock off the handshake completes "
+            "on the taker's side only and the message is delivered twice.",
+        find="""      if (rx_full_q[v] || (pend_body_q[v] != '0)) busy = 1'b1;""",
+        replace="""      if (pend_body_q[v] != '0) busy = 1'b1;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-l1-ignores-forward",
+        race="-",
+        file=L1,
+        why="A forward or an invalidation that reaches an idle cache has "
+            "to turn its clock on. The cache still shows ready, so the "
+            "sender believes it was taken.",
+        find="""  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i || vn2_valid_i ||
+                  busy;""",
+        replace="""  assign clk_en = !rst_n || core_req_valid_i || vn2_valid_i ||
+                  busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-l1-ignores-response",
+        race="-",
+        file=L1,
+        why="The cache stops its clock while a miss waits for the network. "
+            "The response is what has to start it again.",
+        find="""  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i || vn2_valid_i ||
+                  busy;""",
+        replace="""  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i ||
+                  busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-l1-stops-before-retire",
+        race="-",
+        file=L1,
+        why="A finished transaction still has to retire. If a done MSHR is "
+            "not counted as work the clock stops with the answer inside.",
+        find="""      if (mshr[i].valid && mshr[i].done) busy = 1'b1;""",
+        replace="""      if (mshr[i].valid && mshr[i].done && 1'b0) busy = 1'b1;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-dir-ignores-request",
+        race="-",
+        file=DIR,
+        why="A request that reaches an idle bank is written to its queue "
+            "on that clock edge. The queue shows ready either way.",
+        find="""  assign clk_en = !rst_n || vn0_valid_i || vn2_valid_i || mem_resp_valid_i ||
+                  busy;""",
+        replace="""  assign clk_en = !rst_n || vn2_valid_i || mem_resp_valid_i ||
+                  busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-dir-ignores-memory",
+        race="-",
+        file=DIR,
+        why="The bank stops its clock while it waits for memory. The reply "
+            "is one cycle long and has to start it again.",
+        find="""  assign clk_en = !rst_n || vn0_valid_i || vn2_valid_i || mem_resp_valid_i ||
+                  busy;""",
+        replace="""  assign clk_en = !rst_n || vn0_valid_i || vn2_valid_i ||
+                  busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-router-ignores-credit",
+        race="-",
+        file=ROUTER,
+        why="A credit that returns to an idle router is lost, and after "
+            "four the output virtual channel never sends again.",
+        find="""  assign clk_en = !rst_n || (|flit_valid_i) || (|credit_valid_i) || busy;""",
+        replace="""  assign clk_en = !rst_n || (|flit_valid_i) || busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-router-stops-with-flit-buffered",
+        race="-",
+        file=ROUTER,
+        why="A buffered flit is work until it has left. Without it the "
+            "clock stops one cycle after the flit arrives.",
+        find="""  assign busy   = (|sa_req) || (|flit_valid_o) || (|credit_valid_o) || sa_busy;""",
+        replace="""  assign busy   = (|flit_valid_o) || (|credit_valid_o) || sa_busy;""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
+    ),
+    dict(
+        name="gate-nic-clock-off-in-reset",
+        race="-",
+        file=NIC,
+        why="The credit counters reset to a full count. In simulation an "
+            "asynchronous reset that is low from time zero has no edge, so "
+            "without a clock in reset they start empty.",
+        find="""  assign clk_en = !rst_n || l1_vn0_valid_i || l1_vn2_valid_i ||""",
+        replace="""  assign clk_en = l1_vn0_valid_i || l1_vn2_valid_i ||""",
+        test=GATING_TESTS,
+        case="test_gating_single_ops",
     ),
 ]
 
