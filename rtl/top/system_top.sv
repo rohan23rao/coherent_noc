@@ -35,9 +35,11 @@ module system_top
   output logic [NUM_TILES-1:0][CORE_TAG_W-1:0]     core_resp_tag_o,
   output logic [NUM_TILES-1:0][WORD_W-1:0]         core_resp_rdata_o,
 
-  // power: one request per tile that its L1 may be off, each tile's power
-  // state, and the delay of the switch model in cycles
+  // power: one request per tile that its L1 may be off, the idle time
+  // after which a tile asks by itself (0 = never), each tile's power state,
+  // and the delay of the switch model in cycles
   input  logic [NUM_TILES-1:0]                     sleep_req_i,
+  input  logic [NUM_TILES-1:0][SLEEP_TO_W-1:0]     sleep_timeout_i,
   output logic [NUM_TILES-1:0][3:0]                pwr_state_o,
   input  logic [7:0]                               sw_delay_i,
 
@@ -105,6 +107,7 @@ module system_top
     ) u_tile (
       .clk (clk), .rst_n (rst_n),
       .sleep_req_i (sleep_req_i[t]),
+      .sleep_timeout_i (sleep_timeout_i[t]),
       .l1_sw_en_o  (l1_sw_en[t]),
       .l1_sw_ack_i (l1_sw_ack[t]),
       .pwr_state_o (pwr_state),

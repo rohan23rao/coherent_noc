@@ -29,8 +29,11 @@ module tile_top
   input  logic                      clk,
   input  logic                      rst_n,
 
-  // power: the L1 may be switched off; switch enable and its acknowledge
+  // power: the L1 may be switched off, on request or after the core has
+  // been idle for sleep_timeout_i cycles (0 = never); switch enable and its
+  // acknowledge
   input  logic                      sleep_req_i,
+  input  logic [SLEEP_TO_W-1:0]     sleep_timeout_i,
   output logic                      l1_sw_en_o,
   input  logic                      l1_sw_ack_i,
   output pwr_state_e                pwr_state_o,
@@ -185,9 +188,19 @@ module tile_top
     logic l1_iso;
     logic l1_quiet, l1_flush_done, l1_idle;
 
+    logic sleep_req;
+
+    sleep_policy #(.W (SLEEP_TO_W), .CLK_GATE_EN (CLK_GATE_EN)) u_policy (
+      .clk (clk), .rst_n (rst_n),
+      .timeout_i (sleep_timeout_i), .force_i (sleep_req_i),
+      .core_req_valid_i (core_req_valid_i),
+      .l1_quiet_i (l1_quiet), .l1_run_i (pwr_state_o == PWR_RUN),
+      .sleep_req_o (sleep_req)
+    );
+
     pwr_ctrl u_pwr (
       .clk (clk), .rst_n (rst_n),
-      .sleep_req_i (sleep_req_i), .wake_i (core_req_valid_i),
+      .sleep_req_i (sleep_req), .wake_i (core_req_valid_i),
       .l1_quiet_i (l1_quiet), .l1_flush_done_i (l1_flush_done),
       .l1_idle_i (l1_idle),
       .l1_quiesce_o (l1_quiesce), .l1_flush_o (l1_flush),
@@ -289,8 +302,8 @@ module tile_top
 `endif
 
     logic unused_pwr;
-    assign unused_pwr = &{1'b0, sleep_req_i, l1_sw_ack_i, raw_quiet,
-                          raw_flush_done, raw_idle};
+    assign unused_pwr = &{1'b0, sleep_req_i, sleep_timeout_i, l1_sw_ack_i,
+                          raw_quiet, raw_flush_done, raw_idle};
   end
 
   logic                   mem_rv, mem_rr, mem_we, mem_pv;

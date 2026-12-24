@@ -60,6 +60,7 @@ def lib(name: str) -> Path:
 # source list only has to name the block under test and its submodules.
 COMMON_SOURCES = [lib("clk_gate"),
                   RTL_DIR / "pwr" / "pwr_ctrl.sv",
+                  RTL_DIR / "pwr" / "sleep_policy.sv",
                   RTL_DIR / "pwr" / "l1_iso.sv",
                   RTL_DIR / "pwr" / "pwr_switch_model.sv",
                   RTL_DIR / "pwr" / "pwr_off_model.sv"]

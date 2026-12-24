@@ -45,6 +45,7 @@ RTL_SRCS := \
 	$(RTL_DIR)/lib/msg_hold.sv \
 	$(RTL_DIR)/tile/tile_nic.sv \
 	$(RTL_DIR)/pwr/pwr_ctrl.sv \
+	$(RTL_DIR)/pwr/sleep_policy.sv \
 	$(RTL_DIR)/pwr/l1_iso.sv \
 	$(RTL_DIR)/pwr/pwr_switch_model.sv \
 	$(RTL_DIR)/pwr/pwr_off_model.sv \
