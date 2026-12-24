@@ -23,6 +23,8 @@ PWR = "rtl/pwr/pwr_ctrl.sv"
 ISO = "rtl/pwr/l1_iso.sv"
 TILE = "rtl/tile/tile_top.sv"
 PG_TESTS = "tests/test_power_gating.py"
+POLICY = "rtl/pwr/sleep_policy.sv"
+POLICY_TESTS = "tests/test_sleep_policy.py"
 
 MUTATIONS = [
     dict(
@@ -795,6 +797,65 @@ MUTATIONS += [
             state_q <= PWR_FLUSH;""",
         test=PG_TESTS,
         case="test_pg_sleep_request_with_a_miss_in_flight",
+    ),
+    # ---- sleep policy -------------------------------------------------------
+    dict(
+        name="policy-zero-is-a-timeout",
+        race="-",
+        file=POLICY,
+        why="A timeout of 0 means never. Read as zero cycles, every L1 goes "
+            "to sleep as soon as its core pauses.",
+        find="""  assign reached = (timeout_i != '0) && (idle_q >= timeout_i);""",
+        replace="""  assign reached = (idle_q >= timeout_i);""",
+        test=POLICY_TESTS,
+        case="test_policy_timeout_zero_never_sleeps",
+    ),
+    dict(
+        name="policy-counts-during-a-miss",
+        race="-",
+        file=POLICY,
+        why="A core that is waiting for a miss is not idle. Counted as idle, "
+            "a slow miss ends with the L1 on its way down.",
+        find="""  assign active = core_req_valid_i || (l1_run_i && !l1_quiet_i);""",
+        replace="""  assign active = core_req_valid_i;""",
+        test=POLICY_TESTS,
+        case="test_policy_does_not_count_during_a_miss",
+    ),
+    dict(
+        name="policy-request-does-not-take-the-request-back",
+        race="-",
+        file=POLICY,
+        why="The core's request has to take the sleep request away. Left "
+            "standing until the count is cleared, it sends an L1 that was "
+            "just woken straight back down.",
+        find="""      expired_q <= reached && !core_req_valid_i;""",
+        replace="""      expired_q <= reached;""",
+        test=POLICY_TESTS,
+        case="test_policy_sleeps_after_the_timeout",
+    ),
+    dict(
+        name="policy-count-not-held-on-the-way-down",
+        race="-",
+        file=POLICY,
+        why="During the flush the walker has the head of the pipeline and "
+            "the L1 is not quiet. A count that is cleared by that takes the "
+            "request away, and the flush never finishes.",
+        find="""  assign active = core_req_valid_i || (l1_run_i && !l1_quiet_i);""",
+        replace="""  assign active = core_req_valid_i || !l1_quiet_i;""",
+        test=POLICY_TESTS,
+        case="test_policy_sleeps_after_the_timeout",
+    ),
+    dict(
+        name="policy-gate-misses-the-clear",
+        race="-",
+        file=POLICY,
+        why="The counter's clock gate has to open for a clear as well as "
+            "for a count. Without the edge the count survives the core's "
+            "request and the L1 goes down again as soon as it is quiet.",
+        find="""      .en_i      (clear || count),""",
+        replace="""      .en_i      (count),""",
+        test="tests/test_unit_sleep_policy.py",
+        case="test_random_against_the_model",
     ),
 ]
 
