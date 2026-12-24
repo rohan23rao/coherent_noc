@@ -13,7 +13,11 @@ module mshr_file
   // path.
   parameter int unsigned TIMEOUT = MSHR_TIMEOUT
 ) (
+  // free-running: only the simulation-only age counters and the assertions
+  // use it, so an entry's age is in real cycles while the L1's clock is off
   input  logic                          clk,
+  // the L1's gated clock: the entries
+  input  logic                          clk_g,
   input  logic                          rst_n,
 
   // ---- Allocate ----
@@ -109,7 +113,7 @@ module mshr_file
   end
 
   // Later writes win within an entry: free, then allocate, then update.
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
         mshr_q[i] <= '0;

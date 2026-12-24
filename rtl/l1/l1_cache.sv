@@ -44,11 +44,19 @@
 // Tag and state are flops, but no lookup reads the array in the cycle it
 // decides. Each of the three lookups reads its set a cycle ahead into a row
 // register, and every write to the array is also bypassed into the rows.
+//
+// The clock is gated for the whole cache when it has nothing to do: no
+// request in the pipeline, no transaction to retire, nothing in an input
+// register or an output queue. A miss that waits for the network does not keep
+// the clock on. A request, a forward or a response turns the clock on in the
+// cycle it arrives, so it is registered at the same edge as with a
+// free-running clock.
 
 module l1_cache
   import coh_pkg::*;
 #(
-  parameter int unsigned MSHR_TO = MSHR_TIMEOUT
+  parameter int unsigned MSHR_TO = MSHR_TIMEOUT,
+  parameter bit          CLK_GATE_EN = 1'b1
 ) (
   input  logic                        clk,
   input  logic                        rst_n,
@@ -99,6 +107,23 @@ module l1_cache
   localparam int unsigned VN2_OUT_DEPTH = 2;
   // every queued request belongs to a live MSHR, so this never needs more
   localparam int unsigned VN0_OUT_DEPTH = MSHR_ENTRIES;
+
+  // ---- clock ----
+  // clk_g drives every flop and the data arrays. With CLK_GATE_EN = 0 it is
+  // clk.
+  logic clk_g;
+  logic clk_en;
+
+  if (CLK_GATE_EN) begin : gen_clk_gate
+    clk_gate u_clk_gate (
+      .clk_i     (clk),
+      .en_i      (clk_en),
+      .test_en_i (1'b0),
+      .clk_o     (clk_g)
+    );
+  end else begin : gen_no_clk_gate
+    assign clk_g = clk;
+  end
 
   // ---- arrays: tag and state in flops, data in SRAM ----
   l1_state_e           state_q [L1_SETS][L1_WAYS];
@@ -153,7 +178,7 @@ module l1_cache
 
   for (genvar w = 0; w < int'(L1_WAYS); w++) begin : gen_way
     sram_1rw #(.WIDTH(LINE_W), .DEPTH(L1_SETS)) u_data (
-      .clk (clk), .en_i (data_en[w]), .we_i (data_we[w]),
+      .clk (clk_g), .en_i (data_en[w]), .we_i (data_we[w]),
       .addr_i (data_addr), .wdata_i (data_wdata), .wmask_i (data_wmask),
       .rdata_o (data_rdata[w])
     );
@@ -190,7 +215,7 @@ module l1_cache
   logic [WB_IDX_W-1:0]  vn0_q_rd_wb;
 
   fifo #(.WIDTH(VN0_Q_W), .DEPTH(VN0_OUT_DEPTH)) u_vn0_out (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .wr_valid_i (vn0_q_wr_valid), .wr_ready_o (vn0_q_wr_ready),
     .wr_data_i ({vn0_q_wr_msg[COH_MSG_W-1:LINE_W], vn0_q_wr_has_data, wb_alloc_idx}),
     .rd_valid_o (vn0_valid_o), .rd_ready_i (vn0_ready_i),
@@ -207,7 +232,7 @@ module l1_cache
   logic [COH_MSG_W-1:0] vn2_q_rd_data;
 
   fifo #(.WIDTH(COH_MSG_W), .DEPTH(VN2_OUT_DEPTH)) u_vn2_out (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .wr_valid_i (vn2_q_wr_valid), .wr_ready_o (vn2_q_wr_ready),
     .wr_data_i (COH_MSG_W'(vn2_q_wr_msg)),
     .rd_valid_o (vn2_valid_o), .rd_ready_i (vn2_ready_i),
@@ -249,7 +274,7 @@ module l1_cache
   mshr_e [MSHR_ENTRIES-1:0]   mshr;
 
   mshr_file #(.TIMEOUT (MSHR_TO)) u_mshr (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk), .clk_g (clk_g), .rst_n (rst_n),
     .alloc_valid_i (mshr_alloc_valid), .alloc_ready_o (mshr_alloc_ready),
     .alloc_addr_i (mshr_alloc_addr), .alloc_state_i (mshr_alloc_state),
     .alloc_op_i (mshr_alloc_op), .alloc_wdata_i (mshr_alloc_wdata),
@@ -488,7 +513,7 @@ module l1_cache
   end
 
   rr_arbiter #(.N(MSHR_ENTRIES)) u_retire_arb (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .req_i (retire_req), .take_i (retire_now),
     .gnt_o (), .gnt_valid_o (retire_valid), .gnt_idx_o (retire_idx)
   );
@@ -1077,7 +1102,7 @@ module l1_cache
   end
 
   // ---- Sequential ----
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       head_valid_q <= 1'b0;
       s1_valid_q <= 1'b0; s1_addr_q <= '0; s1_op_q <= OP_LD;
@@ -1275,6 +1300,28 @@ module l1_cache
       s1_valid_q <= s0_issue && (!s1_valid_q || s1_done);
     end
   end
+
+  // ---- clock enable ----
+  // Idle means every flop would keep its value at the next edge. The row
+  // registers are the exception: they follow the address on the input buses,
+  // but nothing reads a row unless a request, forward or response was
+  // registered at the same edge, and that edge has the clock on.
+  //
+  // A miss that is waiting for the network needs no clock: the response turns
+  // it on. An MSHR only counts as work once it is done and has to retire.
+  logic busy;
+  always_comb begin
+    busy = head_valid_q || nx_valid_q || vn1_buf_valid_q || vn2_valid_q ||
+           fb_valid_q || s2_wr_q || (vn1_fsm_q != V1_IDLE) ||
+           core_resp_valid_o || vn0_valid_o || vn2_valid_o;
+    for (int unsigned i = 0; i < MSHR_ENTRIES; i++) begin
+      if (mshr[i].valid && mshr[i].done) busy = 1'b1;
+    end
+  end
+  // The clock also runs while reset is asserted, so every flop sees a clock
+  // edge in reset and does not depend on the asynchronous reset alone.
+  assign clk_en = !rst_n || core_req_valid_i || vn1_valid_i || vn2_valid_i ||
+                  busy;
 
   always_comb begin
     for (int unsigned w = 0; w < L1_WAYS; w++) begin
