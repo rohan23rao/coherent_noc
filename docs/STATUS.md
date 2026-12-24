@@ -20,16 +20,20 @@ progress; removed once everything below is done.
   gating off, benchmark equal to v4, all 30 mutations killed, every netlist
   output equal to the RTL on every cycle of every workload.
 
+- v6 power gating of the L1, tagged `v6`. Full regression with clock and
+  power gating built in and with both left out, benchmark equal to v4, all
+  50 mutations killed, every netlist output equal to the RTL on every cycle
+  of every workload including the ones that sleep. Two formal proofs, of
+  the controller and of the clock gate. The UPF passes `scripts/check_upf.py`;
+  no other tool has read it.
+
 ## In progress
 
-- v6 L1 power gating. The controller, the flush, the clamps, the off model,
-  the UPF and its checker, and the formal properties are written and pass
-  in a separate working tree. Being measured, then merged here in small
-  commits.
+- v7 sleep policy: an idle timeout in front of the controller, measured
+  against never sleeping and against an oracle on the burst workload.
 
 ## Open
 
-- v7 sleep policy
 - docs pass
 
 ## Tools
