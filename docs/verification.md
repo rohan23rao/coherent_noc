@@ -5,7 +5,8 @@ coroutines; one pytest function per file builds the top it needs and runs them.
 
 ## Tests
 
-18 test files in `tb/tests`. `bench_system.py` and `bench_power.py` are
+23 test files in `tb/tests`: the 18 below and five for power gating, which
+have their own section. `bench_system.py` and `bench_power.py` are
 benchmarks, not tests.
 
 | File | Top | Checks |
@@ -29,8 +30,10 @@ benchmarks, not tests.
 | `test_unit_clk_gate.py` | `clk_gate` | the output moves only when the input clock moves: no short pulse and no cut pulse, whenever the enable changes |
 | `test_clock_gating.py` | `system_top` | every port of every block, every cycle, the same with clock gating on and off |
 
-Every test above runs with clock gating on, which is the default. `make test
-CLK_GATE_EN=0` runs all of them with it off, and both have to pass.
+Every test runs with clock gating on and the power controller built in,
+which are the defaults. `make test CLK_GATE_EN=0 PWR_GATE_EN=0` runs all of
+them with both off, and both runs have to pass. The tests of the two
+features themselves set the switches they need.
 
 `coh_direct_top` is a testbench top: four L1s and four banks, no network. A
 scenario that passes there and fails on `system_top` points at the network.
@@ -79,6 +82,62 @@ The power flow is a third check. It replays the recorded inputs of each
 block into the mapped netlist, clock gates included, and compares every
 output on every cycle.
 
+## Power gating
+
+Five more files.
+
+| file | what it checks |
+|---|---|
+| `test_power_gating.py` | the sleep and wake sequence, the ten races below, two random runs with sleep and wake, and the coverage of all of it |
+| `test_power_invisible.py` | every port of every block, every cycle, the same with the controller built in and without it, as long as nobody asks for sleep |
+| `test_isolation_x.py` | in a four-state simulator, no X from an unpowered L1 gets past a clamp; and that the same run fails with the clamps removed |
+| `test_check_upf.py` | the UPF checker passes the real files and reports each of 21 broken ones |
+| `test_formal.py` | the proofs of the controller and of the clock gate pass, and fail on four broken versions of the controller and two of the gate |
+
+**An L1 without supply.** The RTL keeps its values when the "supply" is
+off, which would hide every bug power gating can have. While an L1 is off
+the power model (`tb/models/power.py`) writes random values into all of its
+registers and arrays, and `pwr_off_model.sv` puts random values on all of
+its outputs on every cycle. A test fails if any raw L1 output did not move
+while the L1 was off, because then its clamp was not tested.
+
+**The coherence claim.** On the cycle a controller stops the L1's clock,
+the model reads every directory entry of all four banks and fails if one
+names that tile as owner or sharer. `tile_top` asserts that no message is
+offered to the L1 from then until it is back in `RUN`.
+
+**Races.** Each test first shows that its two events met, read from the
+design, and only then checks the outcome.
+
+| | the race | how the test knows it happened |
+|---|---|---|
+| P1 | a Fwd-GetS reaches a line whose PutM the flush has just sent | the forward finds the line in MI_A, and the controller is in `FLUSH` or `DRAIN` on that cycle |
+| P2 | a forward is the last thing the L1 takes before its clock stops | (a) the Fwd-GetM is taken in `DRAIN` with exactly one eviction still open, and the clock stops more than 2 cycles later; (b) in `RUN`, the forward's handshake is in the last cycle in which the L1 had other work |
+| P3 | a core request arrives in each of the 13 controller states | the request's valid and the state are sampled together in the cycle it is presented |
+| P4 | the flush is done and the last eviction acknowledged, but responses are still in the L1's output queue | the controller is still in `DRAIN` while the queue is the only thing left |
+| P5 | two tiles flush into each other's banks | both are in `FLUSH` for more than 50 cycles together, and each bank takes at least 4 Puts from the other tile in that time |
+| P6 | a sleeping tile's bank recalls a line and its router carries other tiles' traffic | the recall arrives at the other tile while this one is `OFF`, and at least 6 flits cross its router meanwhile |
+| P7 | the L2 recalls a line the flushing L1 still holds dirty | the recall arrives with the controller in `FLUSH` and the line in M |
+| P8 | the sleep request is withdrawn after the point of no return, and comes back during power-up | the state sequence is the full way down, the full way up and down again |
+| P9 | all four L1s are off and four core requests arrive in one cycle | all four controllers leave `OFF` in the same cycle |
+| P10 | a forward and a store from the L1's own core, for the same line, arrive at an L1 whose clock is stopped | both valids are high in one cycle and the L1's clock had been stopped for at least 3 cycles |
+
+**Random runs.** 100,000 requests in two runs (16 lines and 256 lines)
+with each tile asked to sleep and to wake at random times, one time in
+four with a request arriving early to catch the controller wherever it
+is. Message holds are changed every 700 cycles.
+
+**Coverage.** Every legal controller transition, and none that is not in
+the list; a core request in every controller state; a flush meeting a line
+in every state it can (the five it cannot are listed with the reason, and
+meeting one of them is a failure); all ten races; and sleeps of a range of
+lengths. The last test fails on an empty bin.
+
+**Formal.** SymbiYosys proves 19 properties of `pwr_ctrl` for any
+behaviour of its inputs (the order of the four controls both ways, one
+control per step, a wake served within 15 cycles) and three of `clk_gate`.
+Nothing about the L1 or the protocol is proven.
+
 ## Table coverage
 
 - `tb/models/tables.py` holds both tables as Python data, written by hand
@@ -113,6 +172,15 @@ output on every cycle.
 | `a_vc_turn_fair` | `switch_allocator.sv` | a head waiting for an output VC is passed at most once by each other input |
 | `a_vnet_assignment` | `tile_nic.sv` | a message is injected on the network of its class |
 | `a_eject_is_mine` | `noc_top.sv` | a flit is ejected only at its destination tile |
+| `a_legal_transition`, `a_one_control_per_step` | `pwr_ctrl.sv` | the controller takes only the transitions of its table and changes one control per step |
+| `a_clk_off_before_iso`, `a_iso_before_reset`, `a_reset_before_switch` | `pwr_ctrl.sv` | the order of the controls going down |
+| `a_no_clock_without_power`, `a_reset_held_at_first_clock`, `a_iso_off_last` | `pwr_ctrl.sv` | the order coming up |
+| `a_run_is_all_on`, `a_quiesced_outside_run`, `a_wake_bounded` | `pwr_ctrl.sv` | every control on in `RUN`; no core request taken outside it; a wake is served in bounded time |
+| `a_clamps_hold` | `tile_top.sv` | with the clamps closed every L1 output is 0 on the always-on side |
+| `a_flushed_l1_gets_no_message`, `a_no_message_to_off_l1` | `tile_top.sv` | no message is offered to an L1 that has given every line back, or from `CLK_OFF` until `RUN` |
+| `a_l1_empty_at_clock_off` | `tile_top.sv` | nothing is left in the L1's output queues or MSHRs when its clock stops |
+| `a_flush_starts_quiet`, `a_walker_owns_head`, `a_walker_sees_stable`, `a_no_request_while_quiesced` | `l1_cache.sv` | the flush starts with no miss in flight, and the walker has the head of the pipeline to itself |
+| `a_wb_has_owner` | `l1_cache.sv` | a write-back buffer entry belongs to an eviction that is still open |
 
 All are in the RTL under `ifndef SYNTHESIS`, and a failure fails the running
 test. All are clocked by the free clock, not the gated one, so a block
@@ -162,12 +230,40 @@ four stress mutations run with 8000 requests.
 | `gate-router-ignores-credit` | a returned credit does not turn the router's clock on | `test_gating_single_ops` |
 | `gate-router-stops-with-flit-buffered` | a buffered flit is not counted as work | `test_gating_single_ops` |
 | `gate-nic-clock-off-in-reset` | the network interface's clock is off during reset | `test_gating_single_ops` |
+| `pwr-drain-does-not-wait` | the controller leaves `DRAIN` without waiting for the L1 to be idle | `test_p4_output_queue_not_empty_in_drain` |
+| `pwr-isolate-after-the-switch-opens` | the clamps close after the switch opens | `test_pg_sleep_and_wake_empty` |
+| `pwr-clock-on-before-the-switch-acknowledge` | the clock comes back before the switch acknowledges | `test_pg_wake_latency_against_switch_delay` |
+| `pwr-reset-not-applied` | the L1 is not reset while it is off | `test_pg_sleep_and_wake_empty` |
+| `pwr-core-request-does-not-wake` | a core request does not wake an L1 that is off | `test_pg_sleep_and_wake_empty` |
+| `pwr-no-abort-in-flush` | a core request during the flush does not stop it | `test_p3_core_request_in_every_power_state` |
+| `iso-vn1-ready-clamped-high` | `vn1_ready_o` is clamped to 1 | `test_pg_sleep_and_wake_empty` |
+| `iso-no-clamp-on-the-core-response` | the core response is not clamped | `test_pg_sleep_and_wake_empty` |
+| `iso-no-clamp-on-the-requests` | `vn0_valid_o` is not clamped | `test_pg_sleep_and_wake_empty` |
+| `iso-no-clamp-on-the-debug-state` | the line states read by the single-writer check are not clamped | `test_pg_sleep_and_wake_empty` |
+| `flush-only-way-0` | the walker evicts way 0 of every set only | `test_pg_flush_full_of_exclusive_lines` |
+| `flush-drops-shared-lines-silently` | the walker drops a shared line without a PutS | `test_pg_flush_full_of_shared_lines` |
+| `flush-stops-one-set-early` | the walker stops before the last set | `test_pg_flush_full_of_dirty_lines` |
+| `idle-ignores-evictions-in-flight` | `idle_o` ignores an eviction waiting for its Put-Ack | `test_p2_forward_in_the_last_cycle_before_the_clock_stops` |
+| `quiesce-does-not-stop-the-core` | the L1 takes core requests while quiesced | `test_p3_core_request_in_every_power_state` |
+| `pwr-clamp-in-the-step-the-clock-stops` | the clamps close in the step the clock stops | `test_pg_sleep_and_wake_empty` |
+| `pwr-reset-before-the-clamps` | reset is asserted before the clamps close | `test_pg_sleep_and_wake_empty` |
+| `pwr-clamps-open-before-reset-is-released` | the clamps open before reset is released | `test_pg_sleep_and_wake_empty` |
+| `pwr-core-requests-before-the-clamps-open` | the L1 may take core requests before the clamps open | `test_p3_core_request_in_every_power_state` |
+| `pwr-flush-before-the-l1-is-quiet` | the flush starts while a miss is still in flight | `test_pg_sleep_request_with_a_miss_in_flight` |
 
 R10 has no mutation: it is a measurement and has no arc to remove.
 
 ## Not covered
 
-- No formal proofs. Deadlock freedom and single-writer are argued and tested.
+- The formal proofs cover the power controller and the clock gate and
+  nothing else. Deadlock freedom, single-writer and the claim that no
+  message can reach an L1 that is off are argued and tested.
+- The UPF was read by my own checker and by no other tool. Conformal Low
+  Power, VC LP and power-aware commercial simulation were not run. I could
+  not install OpenROAD to try its UPF reader.
+- The power switch is a delay. An L1 without supply is random values in
+  the two-state simulation and X in one four-state run of the clamps in
+  Icarus Verilog; nothing was simulated with real supplies.
 - Gate-level simulation only as part of the power flow: zero delay, one
   block at a time, driven by recorded traces. No timing simulation and no
   full-system netlist.
