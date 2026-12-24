@@ -12,7 +12,11 @@ module tbe_file
   // worst-case round trip (mesh vs direct connection).
   parameter int unsigned TIMEOUT = TBE_TIMEOUT
 ) (
+  // free-running: only the simulation-only age counters and the assertions
+  // use it, so an entry's age is in real cycles while the bank's clock is off
   input  logic                        clk,
+  // the bank's gated clock: the entries
+  input  logic                        clk_g,
   input  logic                        rst_n,
 
   input  logic                        alloc_valid_i,
@@ -66,7 +70,7 @@ module tbe_file
     end
   end
 
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       for (int unsigned i = 0; i < TBE_ENTRIES; i++) begin
         tbe_q[i] <= '0;

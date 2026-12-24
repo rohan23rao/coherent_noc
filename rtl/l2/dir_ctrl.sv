@@ -14,13 +14,19 @@
 // Every line the directory is waiting on has a TBE, including lines in S_D. S_D
 // itself is in the metadata; the TBE is there so the liveness bound is one
 // assertion over one structure.
+//
+// The clock is gated when the bank is idle: no request in service, both input
+// queues empty. It is also gated while the bank waits for memory, and while
+// it waits for the caches to answer: a request, a response or a memory reply
+// turns the clock on in the cycle it arrives.
 
 module dir_ctrl
   import coh_pkg::*;
 #(
   parameter int unsigned BANK_ID     = 0,
   parameter bit          ENABLE_E    = 1'b0,
-  parameter int unsigned TBE_TIMEOUT_P = TBE_TIMEOUT
+  parameter int unsigned TBE_TIMEOUT_P = TBE_TIMEOUT,
+  parameter bit          CLK_GATE_EN = 1'b1
 ) (
   input  logic                        clk,
   input  logic                        rst_n,
@@ -66,13 +72,29 @@ module dir_ctrl
   localparam int unsigned VN0_Q_DEPTH = 2;
   localparam int unsigned VN2_Q_DEPTH = 8;
 
+  // ---- clock ----
+  // clk_g drives every flop and the L2 arrays. With CLK_GATE_EN = 0 it is clk.
+  logic clk_g;
+  logic clk_en;
+
+  if (CLK_GATE_EN) begin : gen_clk_gate
+    clk_gate u_clk_gate (
+      .clk_i     (clk),
+      .en_i      (clk_en),
+      .test_en_i (1'b0),
+      .clk_o     (clk_g)
+    );
+  end else begin : gen_no_clk_gate
+    assign clk_g = clk;
+  end
+
   // ---- Input queues ----
   logic             vn0_q_rd_valid, vn0_q_rd_ready;
   logic [COH_MSG_W-1:0] vn0_q_rd_data;
   coh_msg_t         vn0_head;
 
   fifo #(.WIDTH(COH_MSG_W), .DEPTH(VN0_Q_DEPTH)) u_vn0_q (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .wr_valid_i (vn0_valid_i), .wr_ready_o (vn0_ready_o),
     .wr_data_i  (COH_MSG_W'(vn0_msg_i)),
     .rd_valid_o (vn0_q_rd_valid), .rd_ready_i (vn0_q_rd_ready),
@@ -87,7 +109,7 @@ module dir_ctrl
   logic             vn2_q_full;
 
   fifo #(.WIDTH(COH_MSG_W), .DEPTH(VN2_Q_DEPTH)) u_vn2_q (
-    .clk (clk), .rst_n (rst_n),
+    .clk (clk_g), .rst_n (rst_n),
     .wr_valid_i (vn2_valid_i), .wr_ready_o (vn2_ready_o),
     .wr_data_i  (COH_MSG_W'(vn2_msg_i)),
     .rd_valid_o (vn2_q_rd_valid), .rd_ready_i (vn2_q_rd_ready),
@@ -109,7 +131,7 @@ module dir_ctrl
   logic [LINE_W-1:0]           l2_data [L2_WAYS];
 
   l2_bank u_l2 (
-    .clk          (clk),
+    .clk          (clk_g),
     .rst_n        (rst_n),
     .lookup_en_i  (l2_lookup_en),
     .lookup_set_i (l2_lookup_set),
@@ -538,6 +560,7 @@ module dir_ctrl
 
   tbe_file #(.TIMEOUT (TBE_TIMEOUT_P)) u_tbe (
     .clk               (clk),
+    .clk_g             (clk_g),
     .rst_n             (rst_n),
     .alloc_valid_i     (tbe_alloc_valid),
     .alloc_ready_o     (tbe_alloc_ready),
@@ -557,8 +580,23 @@ module dir_ctrl
     .entries_o         (tbe)
   );
 
+  // ---- clock enable ----
+  // Work is a state that moves on by itself, or a queued message with the
+  // controller free to take it. The two memory-wait states move only when
+  // memory answers. An open TBE is not work: the bank goes back to idle after
+  // it has sent, and the responses come in through the VN2 queue.
+  logic mem_wait;
+  logic busy;
+  assign mem_wait = (fsm_q == D_MEM_WAIT) || (fsm_q == D_MEM_WAIT_WB);
+  assign busy     = ((fsm_q != D_IDLE) && !mem_wait) ||
+                    ((fsm_q == D_IDLE) && (vn0_q_rd_valid || vn2_q_rd_valid));
+  // The clock also runs while reset is asserted, so every flop sees a clock
+  // edge in reset and does not depend on the asynchronous reset alone.
+  assign clk_en = !rst_n || vn0_valid_i || vn2_valid_i || mem_resp_valid_i ||
+                  busy;
+
   // ---- Sequential ----
-  always_ff @(posedge clk or negedge rst_n) begin
+  always_ff @(posedge clk_g or negedge rst_n) begin
     if (!rst_n) begin
       fsm_q           <= D_IDLE;
       cur_q           <= '0;
