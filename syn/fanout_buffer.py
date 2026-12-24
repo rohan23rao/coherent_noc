@@ -24,8 +24,12 @@ SKIP_NETS = {"clk", "rst_n", "arst_n"}
 
 
 def lib_cells(lib):
-    """{cell: {"out": [pins], "area": float}} from a Liberty, cached beside it."""
-    cache = lib + ".pins.json"
+    """{cell: {"out": [pins], "area": float}} from a Liberty, cached beside it.
+
+    A clock gate also has "icg": True and "clk": its clock pin; a flop has
+    "clk": its clock pin.
+    """
+    cache = lib + ".pins2.json"
     if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(lib):
         return json.load(open(cache))
     cells, cell, pin = {}, None, None
@@ -45,6 +49,16 @@ def lib_cells(lib):
         if m and pin is None:
             cell["area"] = float(m.group(1))
             continue
+        if pin is None and re.match(r"\s*clock_gating_integrated_cell\s*:", line):
+            cell["icg"] = True
+            continue
+        m = re.match(r"\s*clocked_on\s*:\s*\"?\(?!?(\w+)", line)
+        if m and not cell.get("icg"):
+            cell["clk"] = m.group(1)
+            continue
+        if pin and re.match(r"\s*clock_gate_clock_pin\s*:\s*\"?true", line):
+            cell["clk"] = pin
+            continue
         if pin and re.match(r"\s*direction\s*:\s*\"?output", line):
             if pin not in cell["out"]:
                 cell["out"].append(pin)
@@ -61,6 +75,8 @@ def norm(net):
 
 
 def main(netlist, lib, buf, max_fanout=16):
+    """Clock nets are left alone: the port, and every net a clock gate drives
+    (clock_gates.py keeps those under their own limit)."""
     cells = lib_cells(lib)
     if buf not in cells or len(cells[buf]["out"]) != 1:
         raise SystemExit(f"{buf}: not a single-output cell in {lib}")
@@ -69,6 +85,14 @@ def main(netlist, lib, buf, max_fanout=16):
 
     text = open(netlist).read()
     insts = list(CELL.finditer(text))
+    skip = set(SKIP_NETS)
+    for m in insts:
+        info = cells.get(m.group(1))
+        if info is not None and info.get("icg"):
+            for pin, net in PIN.findall(m.group(3)):
+                if pin in info["out"]:
+                    skip.add(norm(net))
+
     # loads[net] = [(instance index, pin name)], standard cells only
     loads = {}
     for i, m in enumerate(insts):
@@ -79,7 +103,7 @@ def main(netlist, lib, buf, max_fanout=16):
             if pin in info["out"]:
                 continue
             n = norm(net)
-            if not n or n[0].isdigit() or n in SKIP_NETS or "{" in n:
+            if not n or n[0].isdigit() or n in skip or "{" in n:
                 continue
             loads.setdefault(n, []).append((i, pin))
 

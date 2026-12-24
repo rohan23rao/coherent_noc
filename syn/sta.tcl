@@ -119,6 +119,15 @@ puts "==== report_checks -path_delay min ===="
 report_checks -path_delay min -group_path_count 2 -digits 4
 puts "==== unconstrained ===="
 report_checks -unconstrained -digits 4
+# The enable of a clock gate has to be stable before the clock rises. It is a
+# setup check like any other and is in the period above; this shows how close
+# the worst one is. An enable that comes from an input port has that port's
+# budget in it.
+set GATE_EN [get_pins -quiet -hierarchical {*/ENA */GATE}]
+if {[llength $GATE_EN] > 0} {
+  puts "==== clock gate enables ===="
+  report_checks -path_delay max -to $GATE_EN -digits 4
+}
 puts "==== summary ===="
 report_tns -digits 4
 report_wns -digits 4

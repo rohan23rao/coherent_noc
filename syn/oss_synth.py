@@ -10,6 +10,12 @@ Per block and corner, writes out/<top>.<pdk>.<corner>/summary.json with:
 Timing is pre-layout: no wire capacitance and an ideal clock. High-fanout
 nets are buffered before timing (fanout_buffer.py).
 
+Clock gating. rtl/lib/clk_gate.sv is replaced by the library's integrated
+clock gate (cells/clk_gate.<pdk>.v). With --clockgate N, yosys's `clockgate`
+pass also turns every group of N or more flops that share an enable into
+enable-less flops behind one gate. Gates are then copied until none drives
+more than --max-clock-loads clock pins (clock_gates.py).
+
 Usage:
   oss_synth.py --top router --pdk asap7 --corner tt --period 500
   oss_synth.py --top l1_cache --pdk sky130 --corner tt --period 10000
@@ -24,10 +30,13 @@ import subprocess
 import sys
 import time
 
+import clock_gates
 import fanout_buffer
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-OUT_ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+# SYN_OUT moves the outputs, for runs that are compared with each other
+OUT_ROOT = os.environ.get("SYN_OUT") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "out")
 WORK = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".work")
 
 # The yosys binary. Results from two yosys versions are not comparable, so the
@@ -66,6 +75,8 @@ PDKS = {
         "driver": "INVx2_ASAP7_75t_R",
         "buffer": "BUFx4_ASAP7_75t_R",
         "sram_ps": (200, 50),
+        # clock gate: cell, enable, clock, gated clock, test enable
+        "icg": ("ICGx4_ASAP7_75t_R", "ENA", "CLK", "GCLK", "SE"),
         "targets": (250.0, 1000.0),
         "corners": {"tt": "0.70 V, 25 C", "ss": "0.63 V, 100 C"},
     },
@@ -74,6 +85,7 @@ PDKS = {
         "driver": "sky130_fd_sc_hd__inv_2",
         "buffer": "sky130_fd_sc_hd__buf_4",
         "sram_ps": (1200, 300),
+        "icg": ("sky130_fd_sc_hd__sdlclkp_4", "GATE", "CLK", "GCLK", "SCE"),
         "targets": (2500.0, 8000.0),
         "corners": {"tt": "1.80 V, 25 C"},
     },
@@ -87,8 +99,9 @@ def run(cmd, log=None, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
 
 
-def rtl_sources(sram):
-    """The file list, from sim/Makefile, with the black boxes substituted."""
+def rtl_sources(sram, pdk):
+    """The file list, from sim/Makefile, with the black boxes and the clock
+    gate cell substituted."""
     r = run(["make", "-C", os.path.join(ROOT, "sim"), "print-rtl-srcs"])
     files = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith("/")]
     if not files:
@@ -98,6 +111,8 @@ def rtl_sources(sram):
         base = os.path.basename(f)
         if base == "mem_model.sv" or (base == "sram_1rw.sv" and sram == "blackbox"):
             out.append(os.path.join(ROOT, "syn", "blackbox", base))
+        elif base == "clk_gate.sv":
+            out.append(os.path.join(ROOT, "syn", "cells", f"clk_gate.{pdk}.v"))
         else:
             out.append(f)
     return out
@@ -129,7 +144,7 @@ def sv2v_convert(files):
 
 
 def yosys_script(design, top, lib, period_ps, outdir, max_fanout=16,
-                 flatten=True, abc_effort="high"):
+                 flatten=True, abc_effort="high", icg=None, clockgate=0):
     # passed to `hierarchy -chparam`; yosys derives a $paramod copy of the top,
     # which is renamed back after synth (see the script below)
     params = "".join(f" -chparam {k} {v}"
@@ -140,14 +155,25 @@ def yosys_script(design, top, lib, period_ps, outdir, max_fanout=16,
     # combinational blocks (14 GB on mshr_file, a 362,643-gate network into
     # abc). "low" drops it.
     dch = "&get,-n;&dch,-f;" if abc_effort == "high" else "&get,-n;"
+    # Flops with an enable are still generic cells with an enable pin after
+    # `synth`. dfflibmap would turn each enable into a mux in front of the
+    # flop; clockgate first moves the enable of every large enough group onto
+    # a clock gate.
+    cg = ""
+    if clockgate:
+        cell, en, clk, gclk, test = icg
+        cg = (f"clockgate -pos {cell} {en}:{clk}:{gclk} -tie_lo {test} "
+              f"-min_net_size {clockgate}\n")
     return f"""
+# the library cells as black boxes, so the netlist can instantiate a clock gate
+read_liberty -lib {lib}
 read_verilog {design}
 setattr -mod -set blackbox 1 {bb}
 hierarchy -check -top {top}{params}
 proc; opt_expr; opt_clean
 check -assert
 synth{flatten}
-# generic flop count, before the library renames them
+{cg}# generic flop count, before the library renames them
 tee -o {outdir}/stat_premap.txt stat -top {top}
 # name the flops after the register they implement, so a timing report can
 # be read back to the RTL
@@ -214,6 +240,17 @@ def opensta(top, lib, netlist, period_ns, outdir, driver=None, bb_lib=None):
     m = re.search(r"^STA_MIN_PERIOD_NS\s+([0-9.]+)", txt, re.M)
     min_period = float(m.group(1)) if m else None
 
+    # worst clock gate enable at that period: slack, and where it starts
+    gate_enable = None
+    if "==== clock gate enables ====" in txt:
+        g = txt.split("==== clock gate enables ====", 1)[1]
+        g = g.split("==== summary ====", 1)[0]
+        sl = re.search(r"^\s*(-?[0-9.]+)\s+slack", g, re.M)
+        st = re.search(r"Startpoint: (\S+)", g)
+        if sl:
+            gate_enable = {"slack_ns": float(sl.group(1)),
+                           "start": st.group(1) if st else None}
+
     # Worst single stage on the critical path and its fanout, to tell a path
     # limited by one heavily loaded net from one limited by logic depth.
     worst_stage = worst_fanout = None
@@ -235,6 +272,7 @@ def opensta(top, lib, netlist, period_ns, outdir, driver=None, bb_lib=None):
         d = float(delay)
         if worst_stage is None or d > worst_stage:
             worst_stage, worst_fanout = d, int(fan)
+    path["clock_gate_enable"] = gate_enable
     return min_period, worst_stage, worst_fanout, path
 
 
@@ -273,7 +311,8 @@ def one_run(args, lib, design, period_ps):
     with open(ys, "w") as f:
         f.write(yosys_script(design, args.top, lib, period_ps, outdir,
                              args.max_fanout, args.flatten,
-                             args.abc_effort))
+                             args.abc_effort, PDKS[args.pdk]["icg"],
+                             args.clockgate))
     t0 = time.time()
     log = os.path.join(outdir, "yosys.log")
     r = run([YOSYS, "-q", "-l", log, ys])
@@ -288,7 +327,8 @@ def one_run(args, lib, design, period_ps):
         args.abc_effort = "low"
         with open(ys, "w") as f:
             f.write(yosys_script(design, args.top, lib, period_ps, outdir,
-                                 args.max_fanout, args.flatten, "low"))
+                                 args.max_fanout, args.flatten, "low",
+                                 PDKS[args.pdk]["icg"], args.clockgate))
         t0 = time.time()
         r = run([YOSYS, "-q", "-l", log, ys])
         wall = time.time() - t0
@@ -304,11 +344,14 @@ def one_run(args, lib, design, period_ps):
     period_ns = period_ps / 1000.0
     netlist = os.path.join(outdir, "netlist.v")
     bb_lib = blackbox_liberty(netlist, outdir, PDKS[args.pdk]["sram_ps"])
+    # copy over-loaded clock gates first: the copies load the enable nets
+    ncg, cg_area = clock_gates.clone(netlist, lib, args.max_clock_loads)
     # abc leaves nets driven by registers and ports unbuffered
     nbuf, buf_area = fanout_buffer.main(netlist, lib, PDKS[args.pdk]["buffer"],
                                         args.max_fanout)
-    cells = (cells or 0) + nbuf
-    area = (area or 0.0) + buf_area
+    cells = (cells or 0) + nbuf + ncg
+    area = (area or 0.0) + buf_area + cg_area
+    gates = clock_gates.stats(netlist, lib)
     sta_res = opensta(args.top, lib, netlist, period_ns, outdir, args.driver,
                       bb_lib)
     achieved, worst_stage, worst_fanout, path = (
@@ -320,6 +363,10 @@ def one_run(args, lib, design, period_ps):
         "abc_effort": args.abc_effort,
         "cells": cells, "flops": flops, "area_um2": area,
         "fanout_buffers": nbuf,
+        "clockgate_min_flops": args.clockgate,
+        "max_clock_loads": args.max_clock_loads,
+        "clock_gates": gates["clock_gates"],
+        "flops_by_gate_depth": gates["flops_by_gate_depth"],
         "sram_clk_to_q_ps": PDKS[args.pdk]["sram_ps"][0],
         "sram_setup_ps": PDKS[args.pdk]["sram_ps"][1],
         "min_period_ns": round(achieved, 4) if achieved else None,
@@ -410,6 +457,13 @@ def main():
     ap.add_argument("--max-fanout", type=int, default=16,
                     dest="max_fanout",
                     help="fanout cap for abc's buffer pass")
+    ap.add_argument("--clockgate", type=int, default=0, metavar="N",
+                    help="gate the clock of every group of N or more flops "
+                         "that share an enable; 0 leaves the enables as muxes")
+    ap.add_argument("--max-clock-loads", type=int, default=32,
+                    dest="max_clock_loads",
+                    help="clock pins one clock gate may drive before it is "
+                         "copied")
     ap.add_argument("--driver", default=None,
                     help="library cell for set_driving_cell in STA")
     ap.add_argument("--sram", default="blackbox",
@@ -443,7 +497,7 @@ def main():
     elif args.targets:
         args.targets = [float(t) for t in args.targets.split(",")]
 
-    design = args.design or sv2v_convert(rtl_sources(args.sram))
+    design = args.design or sv2v_convert(rtl_sources(args.sram, args.pdk))
 
     res = (best_of(args, lib, design) if args.targets
            else one_run(args, lib, design, args.period))
