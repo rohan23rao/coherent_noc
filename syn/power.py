@@ -8,16 +8,18 @@ workload recorded by tb/tests/bench_power.py:
      stop if any output differs from the RTL on any cycle
   2. read the SAIF from that replay into OpenSTA and report power (power.tcl)
 
-Writes out/power.<pdk>.<corner>.json. The netlists are the ones oss_synth.py
-left in out/<top>.<pdk>.<corner>/best.
+Writes out/power/<top>.<pdk>.json: per corner and workload, OpenSTA's power
+groups at the replay period, the clock net added by hand, the share of pins
+with simulated activity and the number of cycles compared. The netlists are
+the ones oss_synth.py left in out/<top>.<pdk>.<corner>/best.
 
 What the numbers leave out: no clock tree (ideal clock, so only the pin
 capacitance on the clock net), no glitches (zero-delay simulation), no wire
 capacitance, no array power (black boxes).
 
 Usage:
-  power.py [--pdk asap7] [--corner tt] [--period-ps 1250]
-           [--workloads busy_private ...] [--blocks l1_cache ...]
+  power.py [--pdk asap7] [--corners tt,ss] [--blocks l1_cache ...]
+           [--workloads busy_private ...]
            [--window WORKLOAD:FROM_MARK:TO_MARK ...]
 """
 import argparse
@@ -35,6 +37,11 @@ ROOT = os.path.abspath(os.path.join(HERE, ".."))
 OUT = os.path.join(HERE, "out")
 TRACES = os.environ.get("POWER_TRACE_DIR", os.path.join(ROOT, "sim", "power"))
 BLOCKS = ("l1_cache", "dir_ctrl", "tile_nic", "router")
+# The replay runs at this period and OpenSTA reports power at it. The activity
+# per cycle does not depend on the period in a zero-delay simulation, so the
+# report scales the dynamic part to whatever period it quotes.
+REPLAY_PERIOD_PS = 1000
+
 # Below this share of annotated pins the result is not used. Counted over the
 # pins that have a net.
 MIN_ANNOTATED = 0.95
@@ -92,7 +99,7 @@ def sta_power(lib, netlist, top, period_ps, saif, bb_lib, log):
     tied = tied_pins(netlist)
     res = {"pins": a + u, "pins_annotated": a, "pins_tied": tied,
            "annotated": round(a / (a + u), 4),
-           "annotated_of_untied": round(a / max(1, a + u - tied), 4)}
+           "annotated_of_untied": round(a / (a + max(0, u - tied)), 4)}
     for group in ("Sequential", "Combinational", "Clock", "Macro", "Total"):
         m = re.search(r"^%s\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)" % group, txt, re.M)
         if not m:
@@ -136,20 +143,21 @@ def lib_voltage(lib):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pdk", default="asap7")
-    ap.add_argument("--corner", default="tt")
-    ap.add_argument("--period-ps", type=int, default=1250)
+    ap.add_argument("--corners", default="tt",
+                    help="comma-separated; the netlist is the first corner's")
     ap.add_argument("--workloads", nargs="*")
     ap.add_argument("--blocks", nargs="*", default=list(BLOCKS))
     ap.add_argument("--window", nargs="*", default=[],
                     help="WORKLOAD:FROM:TO, marks from the workload's meta.json")
-    ap.add_argument("--netlist-corner", default=None,
-                    help="corner whose netlists to use (default: --corner)")
     args = ap.parse_args()
+    corners = args.corners.split(",")
 
-    hits = sorted(glob.glob(LIBS[args.pdk].format(corner=args.corner)))
-    if not hits:
-        raise SystemExit("no Liberty for this corner")
-    lib = hits[0]
+    libs = {}
+    for c in corners:
+        hits = sorted(glob.glob(LIBS[args.pdk].format(corner=c)))
+        if not hits:
+            raise SystemExit(f"no Liberty for {args.pdk}/{c}")
+        libs[c] = hits[0]
     workloads = args.workloads or sorted(
         d for d in os.listdir(TRACES)
         if os.path.exists(os.path.join(TRACES, d, "meta.json")))
@@ -160,26 +168,22 @@ def main():
         marks = json.load(open(os.path.join(TRACES, w, "meta.json")))["marks"]
         runs.append((f"{w}:{a}:{b}", w, marks[a], marks[b]))
 
-    ncorner = args.netlist_corner or args.corner
-    result = {"pdk": args.pdk, "corner": args.corner,
-              "period_ps": args.period_ps, "workloads": {}}
-    for name, w, c0, c1 in runs:
-        meta = json.load(open(os.path.join(TRACES, w, "meta.json")))
-        cycles = (c1 - c0) if c0 is not None else meta["cycles"]
-        result["workloads"][name] = {"cycles": cycles, "blocks": {}}
-        if c0 is None:
-            result["workloads"][name]["ops"] = meta["ops"]
-
+    os.makedirs(os.path.join(OUT, "power"), exist_ok=True)
     for top in args.blocks:
-        ndir = os.path.join(OUT, f"{top}.{args.pdk}.{ncorner}")
+        ndir = os.path.join(OUT, f"{top}.{args.pdk}.{corners[0]}")
         netlist = os.path.join(ndir, "best", "netlist.v")
         if not os.path.exists(netlist):
             raise SystemExit(f"{netlist} missing: run oss_synth.py first")
         bdir = os.path.join(ndir, "replay")
         any_trace = os.path.join(TRACES, runs[0][1], f"{top}.trace")
-        exe = replay.build(netlist, any_trace, lib, bdir, args.period_ps,
-                           array_models(netlist, bdir))
+        exe = replay.build(netlist, any_trace, libs[corners[0]], bdir,
+                           REPLAY_PERIOD_PS, array_models(netlist, bdir))
+        dst = os.path.join(OUT, "power", f"{top}.{args.pdk}.json")
+        result = (json.load(open(dst)) if os.path.exists(dst) else
+                  {"top": top, "pdk": args.pdk, "replay_period_ps":
+                   REPLAY_PERIOD_PS, "corners": {}})
         for name, w, c0, c1 in runs:
+            meta = json.load(open(os.path.join(TRACES, w, "meta.json")))
             tag = name.replace(":", "_")
             saif = os.path.join(bdir, f"{tag}.saif")
             cycles, errs = replay.replay(
@@ -188,26 +192,28 @@ def main():
             if errs:
                 raise SystemExit(f"{top}, {name}: netlist and RTL differ on "
                                  f"{errs} cycles")
-            p = sta_power(lib, netlist, top, args.period_ps, saif,
-                          os.path.join(ndir, "best", "blackboxes.lib"),
-                          os.path.join(bdir, f"{tag}.{args.corner}.power.rpt"))
+            for c in corners:
+                p = sta_power(libs[c], netlist, top, REPLAY_PERIOD_PS, saif,
+                              os.path.join(ndir, "best", "blackboxes.lib"),
+                              os.path.join(bdir, f"{tag}.{c}.power.rpt"))
+                if p["annotated_of_untied"] < MIN_ANNOTATED:
+                    raise SystemExit(
+                        f"{top}, {name}: only {p['annotated_of_untied']:.1%} "
+                        f"of the pins with a net have simulated activity")
+                p["cycles_compared"] = cycles
+                p["cycles"] = (c1 - c0) if c0 is not None else meta["cycles"]
+                if c0 is None:
+                    p["ops"] = meta["ops"]
+                result["corners"].setdefault(c, {})[name] = p
+                print(f"{top:9s} {c} {name:28s} {p['total_w'] * 1e3:8.3f} mW "
+                      f"at {REPLAY_PERIOD_PS} ps ({p['annotated']:.1%} of pins "
+                      f"annotated, {p['annotated_of_untied']:.1%} of those "
+                      f"with a net; {cycles} cycles compared)", flush=True)
             os.remove(saif)
-            if p["annotated_of_untied"] < MIN_ANNOTATED:
-                raise SystemExit(f"{top}, {name}: only "
-                                 f"{p['annotated_of_untied']:.1%} of the pins "
-                                 f"with a net have simulated activity")
-            p["replayed_cycles"] = cycles
-            result["workloads"][name]["blocks"][top] = p
-            print(f"{top:9s} {name:28s} {p['total_w'] * 1e3:8.3f} mW "
-                  f"({p['annotated']:.1%} of pins annotated, "
-                  f"{p['annotated_of_untied']:.1%} of those with a net; "
-                  f"{cycles} cycles compared)", flush=True)
-
-    dst = os.path.join(OUT, f"power.{args.pdk}.{args.corner}.json")
-    with open(dst, "w") as f:
-        json.dump(result, f, indent=1, sort_keys=True)
-        f.write("\n")
-    print("wrote", dst)
+            with open(dst, "w") as f:
+                json.dump(result, f, indent=1, sort_keys=True)
+                f.write("\n")
+        print("wrote", dst)
 
 
 if __name__ == "__main__":
