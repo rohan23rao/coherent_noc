@@ -849,7 +849,10 @@ tile 0, the tile that is measured.
 Each phase is the part of the replay between two marks: both activity dumps
 start at cycle 0 and the phase is their difference. While the L1 has no
 supply its cells are counted as zero; the netlist has no supply pins, so
-the replay itself cannot show that.
+the replay itself cannot show that. The "wake to running" phase is 14
+cycles between its two marks. The wake itself, which the power gating test
+measures from the request to `RUN`, is 13 cycles: 5 and the 8-cycle
+switch.
 
 ASAP7, typical corner, 1.25 ns clock. With the sleep, 128 lines in M:
 

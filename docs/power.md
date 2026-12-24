@@ -521,7 +521,7 @@ any of this.
 | flush, 128 lines in E | | 1,035 to 1,274 cycles |
 | flush, 128 lines in M | | 1,291 to 1,530 cycles |
 | clock off to supply off, switch at 8 cycles | | 13 cycles |
-| wake to running, switch at 8 cycles | | 14 cycles, 17.5 ns at a 1.25 ns clock |
+| wake, core request to running, switch at 8 cycles | | 13 cycles, 16.3 ns at a 1.25 ns clock |
 | a miss that has to wake the L1, instant switch | 35 cycles | 40 cycles |
 | reading the 128 lines again | 129 cycles | 910 cycles |
 
