@@ -5,7 +5,8 @@ coroutines; one pytest function per file builds the top it needs and runs them.
 
 ## Tests
 
-16 test files in `tb/tests`. `bench_system.py` is a benchmark, not a test.
+18 test files in `tb/tests`. `bench_system.py` and `bench_power.py` are
+benchmarks, not tests.
 
 | File | Top | Checks |
 | --- | --- | --- |
@@ -25,6 +26,11 @@ coroutines; one pytest function per file builds the top it needs and runs them.
 | `test_protocol_inclusion.py` | `system_top` | recall of a line in M (R9) and of a shared line; L2 capacity pressure |
 | `test_races.py` | `system_top` | the twelve races, each forced with a hold on one tile's messages |
 | `test_stress.py` | `system_top` | five random runs with random holds, then the coverage check |
+| `test_unit_clk_gate.py` | `clk_gate` | the output moves only when the input clock moves: no short pulse and no cut pulse, whenever the enable changes |
+| `test_clock_gating.py` | `system_top` | every port of every block, every cycle, the same with clock gating on and off |
+
+Every test above runs with clock gating on, which is the default. `make test
+CLK_GATE_EN=0` runs all of them with it off, and both have to pass.
 
 `coh_direct_top` is a testbench top: four L1s and four banks, no network. A
 scenario that passes there and fails on `system_top` points at the network.
@@ -41,6 +47,37 @@ Checkers shared by the system tests, all in `tb/models`:
 The stress runs are 4, 16 and 256 lines and an L2 capacity footprint with
 golden checks, then a racing run with several cores on one line at once: by
 default 100,000 requests for the first three, 50,000 for the last two.
+
+## Clock gating
+
+A gate that opens late loses a message, and a gate that never closes saves
+nothing. Neither shows as a wrong value at the end of a test, so
+`test_clock_gating.py` checks both directly.
+
+- **Invisible.** Each case runs twice from the same seed, with
+  `CLK_GATE_EN` 0 and 1. Both runs record every port of `system_top` and
+  every port of the L1, the bank, the network interface and the router of
+  all four tiles, on every cycle. The traces have to be identical, so the
+  cycle counts are too.
+- **Worth running.** The gated run has to show that each kind of block had
+  its clock stopped for part of the run, and that every input that can turn
+  a clock on did so at least once while the block had no work of its own.
+  That second check is what found an enable term that could never fire.
+- **Three cases.** Bursts with idle gaps of 0 to 400 cycles and message
+  holds; single operations, each started after every clock has stopped, so
+  every message arrives at a block that is off; and four requests per core
+  outstanding with no gaps, where a block stops for a cycle or two and an
+  enable that is one cycle late would show.
+
+The gate itself is tested alone with the clock driven by hand: the enable
+rises, falls and pulses inside the high phase, and both enables change at
+random times over 4,000 periods. Its two properties (the output is high only while
+the input is high; a pulse that has started is not cut) are also the two
+mutations of `clk_gate.sv`.
+
+The power flow is a third check. It replays the recorded inputs of each
+block into the mapped netlist, clock gates included, and compares every
+output on every cycle.
 
 ## Table coverage
 
@@ -78,7 +115,10 @@ default 100,000 requests for the first three, 50,000 for the last two.
 | `a_eject_is_mine` | `noc_top.sv` | a flit is ejected only at its destination tile |
 
 All are in the RTL under `ifndef SYNTHESIS`, and a failure fails the running
-test. The two liveness bounds are the hang detectors and are parameters. The
+test. All are clocked by the free clock, not the gated one, so a block
+whose clock is stopped is still checked; the two liveness counters count on
+the free clock for the same reason. The two liveness bounds are the hang
+detectors and are parameters. The
 stress build raises them to 40000 and 20000 because it holds messages for up
 to 200 cycles. The L1's VN2 input has no assertion: its ready is tied high.
 
@@ -109,13 +149,31 @@ four stress mutations run with 8000 requests.
 | `s1-ignores-coherence-writes` | core request overwrites a VN1 or VN2 state change on its line | `test_stress_racing_same_line` |
 | `row-misses-response-write` | a response's state write is not bypassed into the row registers | `test_stress_racing_same_line` |
 | `pute-leaves-l2-stale` | PutE from the owner does not mark the L2 copy current | `test_stress_l2_capacity_pressure` |
+| `gate-open-while-clock-high` | the gate's latch is open while the clock is high | `test_enable_rising_while_high_gives_no_partial_pulse` |
+| `gate-without-latch` | the gate is an AND with no latch | `test_enable_falling_while_high_does_not_cut_the_pulse` |
+| `gate-nic-ignores-flit` | a flit does not turn the network interface's clock on | `test_gating_single_ops` |
+| `gate-nic-ignores-credit` | a returned credit does not turn the network interface's clock on | `test_gating_single_ops` |
+| `gate-nic-stops-with-message-waiting` | an assembled message that is not taken yet is not counted as work | `test_gating_single_ops` |
+| `gate-l1-ignores-forward` | a forward or an invalidation does not turn the L1's clock on | `test_gating_single_ops` |
+| `gate-l1-ignores-response` | a response does not turn the L1's clock on | `test_gating_single_ops` |
+| `gate-l1-stops-before-retire` | a finished miss that has not retired is not counted as work | `test_gating_single_ops` |
+| `gate-dir-ignores-request` | a request does not turn the bank's clock on | `test_gating_single_ops` |
+| `gate-dir-ignores-memory` | the memory's reply does not turn the bank's clock on | `test_gating_single_ops` |
+| `gate-router-ignores-credit` | a returned credit does not turn the router's clock on | `test_gating_single_ops` |
+| `gate-router-stops-with-flit-buffered` | a buffered flit is not counted as work | `test_gating_single_ops` |
+| `gate-nic-clock-off-in-reset` | the network interface's clock is off during reset | `test_gating_single_ops` |
 
 R10 has no mutation: it is a measurement and has no arc to remove.
 
 ## Not covered
 
 - No formal proofs. Deadlock freedom and single-writer are argued and tested.
-- No gate-level simulation.
+- Gate-level simulation only as part of the power flow: zero delay, one
+  block at a time, driven by recorded traces. No timing simulation and no
+  full-system netlist.
+- The clock gate is a behavioural latch and AND in simulation and a library
+  cell in synthesis. That the two agree is checked by the replay, not
+  proven.
 - Timing numbers come from synthesis without place and route: no wire
   capacitance, ideal clock.
 - One mesh size is simulated, 2x2. Larger meshes are only elaborated by lint.

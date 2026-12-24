@@ -1,6 +1,6 @@
 # Microarchitecture
 
-Block by block, as of v4. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
+Block by block, as of v5. Sizes are the defaults in `rtl/pkg/coh_pkg.sv`.
 
 ## Tile
 
@@ -47,7 +47,9 @@ responses have a row register each, loaded while the message sits in its
 input register. Six things can write a line's tag or state; each is a write
 port that updates the array and, when the set matches, the three rows, so a
 row always holds what the array will hold next cycle. An assertion compares
-row and array whenever a row is used.
+row and array whenever a row is used. The six ports are merged into one
+write enable and one value per entry, so each tag is a register with one
+enable and synthesis can put it behind a clock gate.
 
 What a miss needs is held in four places, each sized for what it stores:
 
@@ -138,3 +140,27 @@ that is mid-transaction waits at the head of the request queue.
 
 When a set is full the directory recalls the victim from the L1s that hold
 it, writes it back to memory if it was dirty, and then reuses the way.
+
+## Clocks
+
+Each of the four blocks has one clock gate (`rtl/lib/clk_gate.sv`) in front
+of all its flops and decides for itself when its clock runs.
+
+| block | its clock runs when |
+|---|---|
+| L1 | the core, a forward or a response is at an input; or the pipeline, a queue, the fill or writeback path, or a finished miss still has a step to take |
+| L2 + directory | a request, a response or the memory's reply is at an input; or the sequencer or a queue is not idle |
+| network interface | a message, a flit or a credit is at an input; or a message is being sent, is received and not taken yet, or a credit is on its way back |
+| router | a flit or a credit is at an input; or a flit is buffered, an output register is full, or the allocator has a turn to hand back |
+
+A block that is only waiting for someone else stops: an L1 with a miss out
+on the network, a bank with a transaction waiting for acknowledgements or
+for memory. What it is waiting for arrives at an input and starts the clock
+in the same cycle, so the flop that takes the message gets its edge.
+
+The enables are made of flops and of input valids only. `CLK_GATE_EN = 0`
+ties every gate open. The checks that a block is not stuck (the MSHR and
+transaction age counters) and all assertions run on the free clock.
+
+Inside a block, synthesis moves the enable of every group of 8 or more flops
+with a common enable onto a clock gate. More in [power.md](power.md).
