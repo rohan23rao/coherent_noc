@@ -156,6 +156,19 @@ def trace_ports(path):
     return top, ins, outs
 
 
+def clock_enable(path):
+    """The input of a trace that is not a port but says in which cycles the
+    block's clock has an edge, or None if the clock always runs."""
+    with open(path) as f:
+        for line in f:
+            if not line.startswith("#"):
+                break
+            w = line.split()
+            if w[1] == "clock_enable":
+                return w[2]
+    return None
+
+
 def netlist_ports(netlist, top):
     """{name: (direction, width)} of the top module of a yosys netlist."""
     text = open(netlist).read()
@@ -179,11 +192,12 @@ TB = r"""`timescale 1ps/1ps
 module replay_tb;
   logic clk = 1'b0;
   logic [{iw}-1:0] in_v, in_n;
+{gate}
   wire  [{ow}-1:0] out_v;
   logic [{ow}-1:0] out_e;
 
   {top} dut (
-    .clk (clk){conns}
+    {conns}
   );
 
   initial forever begin
@@ -241,13 +255,25 @@ endmodule
 """
 
 
-def build_tb(top, ins, outs, period):
+# The block's clock when the trace says in which cycles it runs: the same
+# latch and AND as a clock gate, so a pulse is whole or absent.
+GATE = """  logic clk_run_l;
+  wire  clk_dut;
+  always @* if (!clk) clk_run_l = in_v[{bit}];
+  assign clk_dut = clk & clk_run_l;"""
+
+
+def build_tb(top, ins, outs, period, has_clk=True, clk_en=None):
     iw = sum(w for _, w in ins)
     ow = sum(w for _, w in outs)
     conns, diag = [], []
+    gate = "  wire  clk_dut = clk;"
     pos = iw
     for name, w in ins:
         pos -= w
+        if name == clk_en:
+            gate = GATE.format(bit=pos)
+            continue
         conns.append(f",\n    .{name} (in_v[{pos + w - 1}:{pos}])")
     pos = ow
     for name, w in outs:
@@ -256,14 +282,22 @@ def build_tb(top, ins, outs, period):
         conns.append(f",\n    .{name} (out_v{sl})")
         diag.append(f'            if (out_v{sl} !== out_e{sl}) '
                     f'$display("  {name}: netlist %h, rtl %h", out_v{sl}, out_e{sl});')
-    return TB.format(iw=iw, ow=ow, top=top, conns="".join(conns),
+    # a block without flops has no clock port; the test bench clock still
+    # paces the trace
+    if has_clk:
+        conns.insert(0, ",\n    .clk (clk_dut)")
+    conns[0] = conns[0][6:]
+    return TB.format(iw=iw, ow=ow, top=top, conns="".join(conns), gate=gate,
                      half=period // 2, period=period, diag="\n".join(diag))
 
 
 def check_ports(trace, netlist):
     top, ins, outs = trace_ports(trace)
     nports = netlist_ports(netlist, top)
+    clk_en = clock_enable(trace)
     for name, w in ins + outs:
+        if name == clk_en:
+            continue
         d = "input" if (name, w) in ins else "output"
         if nports.get(name) != (d, w):
             raise SystemExit(f"port {name}: trace has {d} [{w}], "
@@ -271,14 +305,14 @@ def check_ports(trace, netlist):
     extra = set(nports) - {n for n, _ in ins + outs} - {"clk"}
     if extra:
         raise SystemExit(f"netlist ports missing from the trace: {sorted(extra)}")
-    return top, ins, outs
+    return top, ins, outs, "clk" in nports, clk_en
 
 
 def build(netlist, trace, lib, bdir, period_ps, extra=(), vcd=False):
     """Compile the replay binary for a netlist. Reused across traces."""
-    top, ins, outs = check_ports(trace, netlist)
+    top, ins, outs, has_clk, clk_en = check_ports(trace, netlist)
     exe = os.path.join(bdir, "obj", "replay")
-    tb = build_tb(top, ins, outs, period_ps)
+    tb = build_tb(top, ins, outs, period_ps, has_clk, clk_en)
     tb_path = os.path.join(bdir, "replay_tb.sv")
     srcs = [os.path.abspath(netlist), cell_models(lib)] + \
            [os.path.abspath(e) for e in extra]
@@ -329,6 +363,50 @@ def replay(exe, trace, dump=None, dump_from=None, dump_to=None, log=None):
     if errs:
         sys.stderr.write("\n".join(r.stdout.splitlines()[:40]) + "\n")
     return cycles, errs
+
+
+_SAIF_NUM = re.compile(r"\((T0|T1|TZ|TX|TB|TC) (\d+)\)")
+_SAIF_DUR = re.compile(r"\(DURATION (\d+)\)")
+
+
+def saif_difference(later, earlier, out):
+    """The activity between the ends of two dumps of one replay.
+
+    Both dumps start at cycle 0 of the same trace; `later` runs longer. A
+    dump that starts in the middle of a run is of no use for a window: the
+    simulator still counts its duration, and every net's time at 0, from
+    time zero. So a window is the difference of two dumps from the start:
+    durations, times at 0 and 1, and toggle counts all subtract.
+    """
+    in_dut = False
+    with open(later) as fl, open(earlier) as fe, open(out, "w") as fo:
+        for ll, le in zip(fl, fe):
+            nl, ne = _SAIF_NUM.findall(ll), _SAIF_NUM.findall(le)
+            if "(INSTANCE dut" in ll:
+                in_dut = True
+            if nl:
+                if ll.split("(", 2)[1] != le.split("(", 2)[1] or len(nl) != len(ne):
+                    raise SystemExit(f"{later} and {earlier} do not list the "
+                                     f"same nets")
+                d = [int(b) - int(a) for (_, b), (_, a) in zip(nl, ne)]
+                if min(d) < 0:
+                    # the test bench's own variables differ between two runs
+                    # (where to stop); nothing inside the netlist may
+                    if in_dut:
+                        raise SystemExit(f"{later}: less activity than "
+                                         f"{earlier} on {ll.strip()[:60]}")
+                    d = [max(0, x) for x in d]
+                it = iter(d)
+                ll = _SAIF_NUM.sub(lambda m: f"({m.group(1)} {next(it)})", ll)
+            else:
+                dl, de = _SAIF_DUR.search(ll), _SAIF_DUR.search(le)
+                if dl:
+                    ll = f"(DURATION {int(dl.group(1)) - int(de.group(1))})\n"
+                elif ll != le:
+                    raise SystemExit(f"{later} and {earlier} differ in structure")
+            fo.write(ll)
+        if fl.readline() or fe.readline():
+            raise SystemExit(f"{later} and {earlier} differ in length")
 
 
 def main():

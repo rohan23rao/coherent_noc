@@ -164,10 +164,16 @@ def activity(netlist, lib, saif):
         edges += n * tc[plain[net]]
     first = [tc[plain[norm(insts[i]["pins"][insts[i]["info"]["out"][0]])]]
              for i, d in gates.items() if d == 1]
+    root = tc[CLOCK_PORT]
+    if root == 0:
+        # the block's clock was stopped from outside for the whole replay
+        return {"flops": flops, "clock_edges_delivered": 0.0,
+                "first_level_open": 0.0, "clock_toggles": 0}
     return {"flops": flops,
-            "clock_edges_delivered": round(edges / (flops * tc[CLOCK_PORT]), 4),
-            "first_level_open": (round(max(first) / tc[CLOCK_PORT], 4)
-                                 if first else 1.0)}
+            "clock_edges_delivered": round(edges / (flops * root), 4),
+            "first_level_open": (round(max(first) / root, 4)
+                                 if first else 1.0),
+            "clock_toggles": root}
 
 
 def clone(netlist, lib, max_loads=32):

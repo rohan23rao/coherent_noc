@@ -19,7 +19,14 @@ if {[info exists env(PWR_BB_LIB)] && [file exists $env(PWR_BB_LIB)]} {
 }
 read_verilog $env(PWR_NETLIST)
 link_design $env(PWR_TOP)
-create_clock -name clk -period $env(PWR_PERIOD_NS) [get_ports clk]
+# A block without flops has no clock port. Its activity is still per cycle
+# of this period.
+set HAS_CLK [expr {[llength [get_ports -quiet clk]] > 0}]
+if {$HAS_CLK} {
+  create_clock -name clk -period $env(PWR_PERIOD_NS) [get_ports clk]
+} else {
+  create_clock -name clk -period $env(PWR_PERIOD_NS)
+}
 
 read_saif -scope [envdef PWR_SCOPE replay_tb/dut] $env(PWR_SAIF)
 puts "==== activity annotation ===="
@@ -30,4 +37,4 @@ report_power -digits 6
 # net is driven by the port, so nothing above includes it. power.py adds
 # C * V^2 * f for the pin capacitance reported here.
 puts "==== clock net ===="
-report_net -digits 6 clk
+if {$HAS_CLK} { report_net -digits 6 clk } else { puts "no clock port" }

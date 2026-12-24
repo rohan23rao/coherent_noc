@@ -27,6 +27,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -81,9 +82,16 @@ def array_models(netlist, bdir):
     return [path, os.path.join(ROOT, "rtl", "lib", "sram_1rw.sv")]
 
 
-def sta_power(lib, netlist, top, period_ps, saif, bb_lib, log):
+def sta_power(lib, netlist, top, period_ps, saif, bb_lib, log, clock_runs=1.0):
+    """clock_runs is the share of cycles in which the block's clock had a
+    pulse. OpenSTA takes the activity of the clock port and of the pins on
+    its net from the clock's period, not from the SAIF, so a clock that is
+    stopped from outside the block is given a period that much longer. All
+    other activity is absolute toggle rates from the SAIF and does not
+    depend on the period."""
     env = dict(os.environ, PWR_LIB=lib, PWR_NETLIST=netlist, PWR_TOP=top,
-               PWR_PERIOD_NS=str(period_ps / 1000.0), PWR_SAIF=saif)
+               PWR_PERIOD_NS=str(period_ps / 1000.0 / max(clock_runs, 1e-6)),
+               PWR_SAIF=saif)
     if bb_lib and os.path.exists(bb_lib):
         env["PWR_BB_LIB"] = bb_lib
     r = subprocess.run(["sta", "-no_init", "-no_splash", "-exit",
@@ -112,13 +120,16 @@ def sta_power(lib, netlist, top, period_ps, saif, bb_lib, log):
     # cycle, C * V^2 * f. Upper end of the pin capacitance range.
     m = re.search(r"^==== clock net ====.*?Pin capacitance: ([0-9.eE+-]+?)-([0-9.eE+-]+)\s*$.*?"
                   r"Number of loads: (\d+)", txt, re.M | re.S)
-    if not m:
-        raise SystemExit(f"no clock net report in {log}")
-    cap_pf = float(m.group(2))
     v = lib_voltage(lib)
+    if m:
+        cap_pf, loads = float(m.group(2)), int(m.group(3))
+    elif "no clock port" in txt:
+        cap_pf, loads = 0.0, 0
+    else:
+        raise SystemExit(f"no clock net report in {log}")
     res["clock_net"] = {
-        "pin_cap_pf": cap_pf, "loads": int(m.group(3)), "voltage": v,
-        "power": cap_pf * 1e-12 * v * v / (period_ps * 1e-12)}
+        "pin_cap_pf": cap_pf, "loads": loads, "voltage": v,
+        "power": clock_runs * cap_pf * 1e-12 * v * v / (period_ps * 1e-12)}
     res["total_w"] = res["total"]["total"] + res["clock_net"]["power"]
     return res
 
@@ -150,6 +161,8 @@ def main():
     ap.add_argument("--blocks", nargs="*", default=list(BLOCKS))
     ap.add_argument("--window", nargs="*", default=[],
                     help="WORKLOAD:FROM:TO, marks from the workload's meta.json")
+    ap.add_argument("--windows-only", action="store_true",
+                    help="skip the whole workloads, do the windows")
     args = ap.parse_args()
     corners = args.corners.split(",")
 
@@ -163,7 +176,7 @@ def main():
         d for d in os.listdir(TRACES)
         if os.path.exists(os.path.join(TRACES, d, "meta.json")))
     # (name, workload, first cycle, last cycle)
-    runs = [(w, w, None, None) for w in workloads]
+    runs = [] if args.windows_only else [(w, w, None, None) for w in workloads]
     for spec in args.window:
         w, a, b = spec.split(":")
         marks = json.load(open(os.path.join(TRACES, w, "meta.json")))["marks"]
@@ -183,32 +196,66 @@ def main():
         any_trace = os.path.join(TRACES, runs[0][1], f"{top}.trace")
         exe = replay.build(netlist, any_trace, libs[corners[0]], bdir,
                            REPLAY_PERIOD_PS, array_models(netlist, bdir))
+        stopped_from_outside = replay.clock_enable(any_trace) is not None
         dst = os.path.join(OUT, "power", f"{top}.{args.pdk}.json")
         result = (json.load(open(dst)) if os.path.exists(dst) else
                   {"top": top, "pdk": args.pdk, "replay_period_ps":
                    REPLAY_PERIOD_PS, "corners": {}})
+        # (workload, last cycle) -> activity of cycles 0 to there. A window
+        # is the difference of two of these; see replay.saif_difference.
+        dumps = {}
+
+        def dump_to(w, end):
+            if (w, end) not in dumps:
+                path = os.path.join(bdir, f"{w}.to_{end}.saif")
+                cycles, errs = replay.replay(
+                    exe, os.path.join(TRACES, w, f"{top}.trace"), path, None,
+                    end, os.path.join(bdir, f"{w}.to_{end}.run.log"))
+                if errs:
+                    raise SystemExit(f"{top}, {w}: netlist and RTL differ on "
+                                     f"{errs} of the first {cycles} cycles")
+                dumps[(w, end)] = (path, cycles)
+            return dumps[(w, end)]
+
         for name, w, c0, c1 in runs:
             meta = json.load(open(os.path.join(TRACES, w, "meta.json")))
             tag = name.replace(":", "_")
             saif = os.path.join(bdir, f"{tag}.saif")
-            cycles, errs = replay.replay(
-                exe, os.path.join(TRACES, w, f"{top}.trace"), saif, c0, c1,
-                os.path.join(bdir, f"{tag}.run.log"))
-            if errs:
-                raise SystemExit(f"{top}, {name}: netlist and RTL differ on "
-                                 f"{errs} cycles")
-            gating = clock_gates.activity(netlist, libs[corners[0]], saif)
+            if c0 is None:
+                cycles, errs = replay.replay(
+                    exe, os.path.join(TRACES, w, f"{top}.trace"), saif, None,
+                    None, os.path.join(bdir, f"{tag}.run.log"))
+                if errs:
+                    raise SystemExit(f"{top}, {name}: netlist and RTL differ "
+                                     f"on {errs} cycles")
+            else:
+                later, cycles = dump_to(w, c1)
+                if c0 == 0:
+                    shutil.copyfile(later, saif)
+                else:
+                    replay.saif_difference(later, dump_to(w, c0)[0], saif)
+            gating = (clock_gates.activity(netlist, libs[corners[0]], saif)
+                      if "clk" in replay.netlist_ports(netlist, top) else None)
+            n_cycles = (c1 - c0) if c0 is not None else meta["cycles"]
+            runs = 1.0
+            if gating and stopped_from_outside:
+                pulses = (gating["clock_toggles"] + 1) // 2
+                runs = min(1.0, pulses / n_cycles)
             for c in corners:
                 p = sta_power(libs[c], netlist, top, REPLAY_PERIOD_PS, saif,
                               bb_lib,
-                              os.path.join(bdir, f"{tag}.{c}.power.rpt"))
+                              os.path.join(bdir, f"{tag}.{c}.power.rpt"), runs)
                 if p["annotated_of_untied"] < MIN_ANNOTATED:
                     raise SystemExit(
                         f"{top}, {name}: only {p['annotated_of_untied']:.1%} "
                         f"of the pins with a net have simulated activity")
-                p["clock_gating"] = gating
                 p["cycles_compared"] = cycles
-                p["cycles"] = (c1 - c0) if c0 is not None else meta["cycles"]
+                p["cycles"] = n_cycles
+                if gating:
+                    p["clock_gating"] = {k: v for k, v in gating.items()
+                                         if k != "clock_toggles"}
+                    if stopped_from_outside:
+                        p["clock_runs"] = round(runs, 4)
                 if c0 is None:
                     p["ops"] = meta["ops"]
                 result["corners"].setdefault(c, {})[name] = p
@@ -220,6 +267,8 @@ def main():
             with open(dst, "w") as f:
                 json.dump(result, f, indent=1, sort_keys=True)
                 f.write("\n")
+        for path, _ in dumps.values():
+            os.remove(path)
         print("wrote", dst)
 
 
