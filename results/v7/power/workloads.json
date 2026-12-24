@@ -1,0 +1,1990 @@
+{
+ "all_idle": {
+  "array_accesses": {
+   "l1": {
+    "read": 0,
+    "write": 0
+   },
+   "l2": {
+    "read": 0,
+    "write": 0
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 5006,
+  "marks": {},
+  "ops": 0,
+  "ops_by_tile": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "all_idle"
+ },
+ "awake_clean": {
+  "array_accesses": {
+   "l1": {
+    "read": 512,
+    "write": 128
+   },
+   "l2": {
+    "read": 2048,
+    "write": 128
+   }
+  },
+  "array_accesses_at": {
+   "clk_off": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 512,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "filled": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "off": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "refilled": {
+    "l1": {
+     "read": 512,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "run": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "sleep": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "wake": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   }
+  },
+  "cycles": 5325,
+  "marks": {
+   "clk_off": 2696,
+   "end": 5325,
+   "filled": 2196,
+   "off": 2696,
+   "refilled": 4825,
+   "run": 4696,
+   "sleep": 2696,
+   "wake": 4696
+  },
+  "ops": 256,
+  "ops_by_tile": [
+   256,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "awake_clean"
+ },
+ "awake_dirty": {
+  "array_accesses": {
+   "l1": {
+    "read": 512,
+    "write": 256
+   },
+   "l2": {
+    "read": 2048,
+    "write": 128
+   }
+  },
+  "array_accesses_at": {
+   "clk_off": {
+    "l1": {
+     "read": 256,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 512,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "filled": {
+    "l1": {
+     "read": 256,
+     "write": 255
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "off": {
+    "l1": {
+     "read": 256,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "refilled": {
+    "l1": {
+     "read": 512,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "run": {
+    "l1": {
+     "read": 256,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "sleep": {
+    "l1": {
+     "read": 256,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "wake": {
+    "l1": {
+     "read": 256,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   }
+  },
+  "cycles": 5325,
+  "marks": {
+   "clk_off": 2696,
+   "end": 5325,
+   "filled": 2196,
+   "off": 2696,
+   "refilled": 4825,
+   "run": 4696,
+   "sleep": 2696,
+   "wake": 4696
+  },
+  "ops": 256,
+  "ops_by_tile": [
+   256,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "awake_dirty"
+ },
+ "bursty": {
+  "array_accesses": {
+   "l1": {
+    "read": 21322,
+    "write": 2137
+   },
+   "l2": {
+    "read": 21848,
+    "write": 611
+   }
+  },
+  "array_accesses_at": {
+   "burst0": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "burst1": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "burst2": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "burst3": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "burst4": {
+    "l1": {
+     "read": 17134,
+     "write": 1723
+    },
+    "l2": {
+     "read": 17536,
+     "write": 498
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 21322,
+     "write": 2137
+    },
+    "l2": {
+     "read": 21848,
+     "write": 611
+    }
+   },
+   "idle0": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "idle1": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "idle2": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "idle3": {
+    "l1": {
+     "read": 17134,
+     "write": 1723
+    },
+    "l2": {
+     "read": 17528,
+     "write": 497
+    }
+   },
+   "idle4": {
+    "l1": {
+     "read": 21322,
+     "write": 2137
+    },
+    "l2": {
+     "read": 21848,
+     "write": 611
+    }
+   }
+  },
+  "cycles": 134920,
+  "first_response_cycles": [
+   31,
+   2,
+   2,
+   3,
+   3
+  ],
+  "l1_requests_at": {
+   "burst0": {
+    "GetM": 0,
+    "GetS": 0,
+    "PutE": 0,
+    "PutM": 0,
+    "PutS": 0
+   },
+   "burst1": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "burst2": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "burst3": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "burst4": {
+    "GetM": 467,
+    "GetS": 746,
+    "PutE": 59,
+    "PutM": 128,
+    "PutS": 411
+   },
+   "end": {
+    "GetM": 575,
+    "GetS": 930,
+    "PutE": 75,
+    "PutM": 159,
+    "PutS": 521
+   },
+   "idle0": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "idle1": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "idle2": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "idle3": {
+    "GetM": 467,
+    "GetS": 746,
+    "PutE": 59,
+    "PutM": 128,
+    "PutS": 411
+   },
+   "idle4": {
+    "GetM": 575,
+    "GetS": 930,
+    "PutE": 75,
+    "PutM": 159,
+    "PutS": 521
+   }
+  },
+  "marks": {
+   "burst0": 6,
+   "burst1": 5389,
+   "burst2": 11005,
+   "burst3": 25840,
+   "burst4": 130334,
+   "end": 134920,
+   "idle0": 5289,
+   "idle1": 10005,
+   "idle2": 15840,
+   "idle3": 30334,
+   "idle4": 134920
+  },
+  "ops": 8000,
+  "ops_by_tile": [
+   2000,
+   2000,
+   2000,
+   2000
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "bursty"
+ },
+ "bursty_oracle": {
+  "array_accesses": {
+   "l1": {
+    "read": 21290,
+    "write": 2158
+   },
+   "l2": {
+    "read": 22136,
+    "write": 624
+   }
+  },
+  "array_accesses_at": {
+   "burst0": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "burst1": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "burst2": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "burst3": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "burst4": {
+    "l1": {
+     "read": 17698,
+     "write": 1723
+    },
+    "l2": {
+     "read": 18032,
+     "write": 518
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 21290,
+     "write": 2158
+    },
+    "l2": {
+     "read": 22136,
+     "write": 624
+    }
+   },
+   "idle0": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "idle1": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "idle2": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "idle3": {
+    "l1": {
+     "read": 17134,
+     "write": 1723
+    },
+    "l2": {
+     "read": 17528,
+     "write": 497
+    }
+   },
+   "idle4": {
+    "l1": {
+     "read": 21290,
+     "write": 2158
+    },
+    "l2": {
+     "read": 22136,
+     "write": 624
+    }
+   }
+  },
+  "cycles": 134787,
+  "first_response_cycles": [
+   31,
+   2,
+   2,
+   3,
+   21
+  ],
+  "l1_requests_at": {
+   "burst0": {
+    "GetM": 0,
+    "GetS": 0,
+    "PutE": 0,
+    "PutM": 0,
+    "PutS": 0
+   },
+   "burst1": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "burst2": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "burst3": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "burst4": {
+    "GetM": 467,
+    "GetS": 746,
+    "PutE": 65,
+    "PutM": 144,
+    "PutS": 473
+   },
+   "end": {
+    "GetM": 574,
+    "GetS": 952,
+    "PutE": 84,
+    "PutM": 167,
+    "PutS": 545
+   },
+   "idle0": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "idle1": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "idle2": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "idle3": {
+    "GetM": 467,
+    "GetS": 746,
+    "PutE": 59,
+    "PutM": 128,
+    "PutS": 411
+   },
+   "idle4": {
+    "GetM": 574,
+    "GetS": 952,
+    "PutE": 84,
+    "PutM": 167,
+    "PutS": 545
+   }
+  },
+  "marks": {
+   "burst0": 6,
+   "burst1": 5389,
+   "burst2": 11005,
+   "burst3": 25840,
+   "burst4": 130334,
+   "end": 134787,
+   "idle0": 5289,
+   "idle1": 10005,
+   "idle2": 15840,
+   "idle3": 30334,
+   "idle4": 134787
+  },
+  "ops": 8000,
+  "ops_by_tile": [
+   2000,
+   2000,
+   2000,
+   2000
+  ],
+  "power_states": {
+   "not_run_cycles": 99999,
+   "off_cycles": 99386,
+   "sleeps": 1,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "bursty_oracle"
+ },
+ "bursty_t1k": {
+  "array_accesses": {
+   "l1": {
+    "read": 21430,
+    "write": 2188
+   },
+   "l2": {
+    "read": 23024,
+    "write": 645
+   }
+  },
+  "array_accesses_at": {
+   "burst0": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "burst1": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "burst2": {
+    "l1": {
+     "read": 8110,
+     "write": 862
+    },
+    "l2": {
+     "read": 8992,
+     "write": 282
+    }
+   },
+   "burst3": {
+    "l1": {
+     "read": 13606,
+     "write": 1312
+    },
+    "l2": {
+     "read": 14080,
+     "write": 415
+    }
+   },
+   "burst4": {
+    "l1": {
+     "read": 17838,
+     "write": 1753
+    },
+    "l2": {
+     "read": 18920,
+     "write": 539
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 21430,
+     "write": 2188
+    },
+    "l2": {
+     "read": 23024,
+     "write": 645
+    }
+   },
+   "idle0": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "idle1": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "idle2": {
+    "l1": {
+     "read": 13008,
+     "write": 1312
+    },
+    "l2": {
+     "read": 13400,
+     "write": 402
+    }
+   },
+   "idle3": {
+    "l1": {
+     "read": 17290,
+     "write": 1753
+    },
+    "l2": {
+     "read": 18464,
+     "write": 519
+    }
+   },
+   "idle4": {
+    "l1": {
+     "read": 21430,
+     "write": 2188
+    },
+    "l2": {
+     "read": 23024,
+     "write": 645
+    }
+   }
+  },
+  "cycles": 134847,
+  "first_response_cycles": [
+   31,
+   2,
+   4,
+   35,
+   35
+  ],
+  "l1_requests_at": {
+   "burst0": {
+    "GetM": 0,
+    "GetS": 0,
+    "PutE": 0,
+    "PutM": 0,
+    "PutS": 0
+   },
+   "burst1": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "burst2": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 36,
+    "PutM": 61,
+    "PutS": 178
+   },
+   "burst3": {
+    "GetM": 350,
+    "GetS": 579,
+    "PutE": 58,
+    "PutM": 122,
+    "PutS": 370
+   },
+   "burst4": {
+    "GetM": 470,
+    "GetS": 773,
+    "PutE": 74,
+    "PutM": 168,
+    "PutS": 514
+   },
+   "end": {
+    "GetM": 577,
+    "GetS": 979,
+    "PutE": 93,
+    "PutM": 191,
+    "PutS": 586
+   },
+   "idle0": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "idle1": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "idle2": {
+    "GetM": 350,
+    "GetS": 579,
+    "PutE": 53,
+    "PutM": 96,
+    "PutS": 308
+   },
+   "idle3": {
+    "GetM": 470,
+    "GetS": 773,
+    "PutE": 70,
+    "PutM": 151,
+    "PutS": 450
+   },
+   "idle4": {
+    "GetM": 577,
+    "GetS": 979,
+    "PutE": 93,
+    "PutM": 191,
+    "PutS": 586
+   }
+  },
+  "marks": {
+   "burst0": 6,
+   "burst1": 5389,
+   "burst2": 11005,
+   "burst3": 25817,
+   "burst4": 130380,
+   "end": 134847,
+   "idle0": 5289,
+   "idle1": 10005,
+   "idle2": 15817,
+   "idle3": 30380,
+   "idle4": 134847
+  },
+  "ops": 8000,
+  "ops_by_tile": [
+   2000,
+   2000,
+   2000,
+   2000
+  ],
+  "power_states": {
+   "not_run_cycles": 108185,
+   "off_cycles": 106897,
+   "sleeps": 2,
+   "taken_back": 1
+  },
+  "seed": 7,
+  "workload": "bursty_t1k"
+ },
+ "bursty_t20k": {
+  "array_accesses": {
+   "l1": {
+    "read": 21258,
+    "write": 2158
+   },
+   "l2": {
+    "read": 22136,
+    "write": 624
+   }
+  },
+  "array_accesses_at": {
+   "burst0": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "burst1": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "burst2": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "burst3": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "burst4": {
+    "l1": {
+     "read": 17666,
+     "write": 1723
+    },
+    "l2": {
+     "read": 18032,
+     "write": 518
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 21258,
+     "write": 2158
+    },
+    "l2": {
+     "read": 22136,
+     "write": 624
+    }
+   },
+   "idle0": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "idle1": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "idle2": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "idle3": {
+    "l1": {
+     "read": 17134,
+     "write": 1723
+    },
+    "l2": {
+     "read": 17528,
+     "write": 497
+    }
+   },
+   "idle4": {
+    "l1": {
+     "read": 21258,
+     "write": 2158
+    },
+    "l2": {
+     "read": 22136,
+     "write": 624
+    }
+   }
+  },
+  "cycles": 134801,
+  "first_response_cycles": [
+   31,
+   2,
+   2,
+   3,
+   35
+  ],
+  "l1_requests_at": {
+   "burst0": {
+    "GetM": 0,
+    "GetS": 0,
+    "PutE": 0,
+    "PutM": 0,
+    "PutS": 0
+   },
+   "burst1": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "burst2": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "burst3": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "burst4": {
+    "GetM": 467,
+    "GetS": 746,
+    "PutE": 65,
+    "PutM": 144,
+    "PutS": 473
+   },
+   "end": {
+    "GetM": 574,
+    "GetS": 952,
+    "PutE": 84,
+    "PutM": 167,
+    "PutS": 545
+   },
+   "idle0": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "idle1": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "idle2": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "idle3": {
+    "GetM": 467,
+    "GetS": 746,
+    "PutE": 59,
+    "PutM": 128,
+    "PutS": 411
+   },
+   "idle4": {
+    "GetM": 574,
+    "GetS": 952,
+    "PutE": 84,
+    "PutM": 167,
+    "PutS": 545
+   }
+  },
+  "marks": {
+   "burst0": 6,
+   "burst1": 5389,
+   "burst2": 11005,
+   "burst3": 25840,
+   "burst4": 130334,
+   "end": 134801,
+   "idle0": 5289,
+   "idle1": 10005,
+   "idle2": 15840,
+   "idle3": 30334,
+   "idle4": 134801
+  },
+  "ops": 8000,
+  "ops_by_tile": [
+   2000,
+   2000,
+   2000,
+   2000
+  ],
+  "power_states": {
+   "not_run_cycles": 80011,
+   "off_cycles": 79429,
+   "sleeps": 1,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "bursty_t20k"
+ },
+ "bursty_t5k": {
+  "array_accesses": {
+   "l1": {
+    "read": 21340,
+    "write": 2182
+   },
+   "l2": {
+    "read": 23024,
+    "write": 647
+   }
+  },
+  "array_accesses_at": {
+   "burst0": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "burst1": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "burst2": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "burst3": {
+    "l1": {
+     "read": 13516,
+     "write": 1306
+    },
+    "l2": {
+     "read": 14080,
+     "write": 417
+    }
+   },
+   "burst4": {
+    "l1": {
+     "read": 17748,
+     "write": 1747
+    },
+    "l2": {
+     "read": 18920,
+     "write": 541
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 21340,
+     "write": 2182
+    },
+    "l2": {
+     "read": 23024,
+     "write": 647
+    }
+   },
+   "idle0": {
+    "l1": {
+     "read": 3614,
+     "write": 421
+    },
+    "l2": {
+     "read": 4704,
+     "write": 178
+    }
+   },
+   "idle1": {
+    "l1": {
+     "read": 8060,
+     "write": 862
+    },
+    "l2": {
+     "read": 8984,
+     "write": 282
+    }
+   },
+   "idle2": {
+    "l1": {
+     "read": 12908,
+     "write": 1306
+    },
+    "l2": {
+     "read": 13416,
+     "write": 405
+    }
+   },
+   "idle3": {
+    "l1": {
+     "read": 17200,
+     "write": 1747
+    },
+    "l2": {
+     "read": 18464,
+     "write": 521
+    }
+   },
+   "idle4": {
+    "l1": {
+     "read": 21340,
+     "write": 2182
+    },
+    "l2": {
+     "read": 23024,
+     "write": 647
+    }
+   }
+  },
+  "cycles": 134870,
+  "first_response_cycles": [
+   31,
+   2,
+   2,
+   35,
+   35
+  ],
+  "l1_requests_at": {
+   "burst0": {
+    "GetM": 0,
+    "GetS": 0,
+    "PutE": 0,
+    "PutM": 0,
+    "PutS": 0
+   },
+   "burst1": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "burst2": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "burst3": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 55,
+    "PutM": 124,
+    "PutS": 362
+   },
+   "burst4": {
+    "GetM": 470,
+    "GetS": 767,
+    "PutE": 71,
+    "PutM": 170,
+    "PutS": 506
+   },
+   "end": {
+    "GetM": 577,
+    "GetS": 973,
+    "PutE": 90,
+    "PutM": 193,
+    "PutS": 578
+   },
+   "idle0": {
+    "GetM": 107,
+    "GetS": 198,
+    "PutE": 22,
+    "PutM": 26,
+    "PutS": 62
+   },
+   "idle1": {
+    "GetM": 230,
+    "GetS": 379,
+    "PutE": 35,
+    "PutM": 59,
+    "PutS": 173
+   },
+   "idle2": {
+    "GetM": 350,
+    "GetS": 573,
+    "PutE": 50,
+    "PutM": 98,
+    "PutS": 298
+   },
+   "idle3": {
+    "GetM": 470,
+    "GetS": 767,
+    "PutE": 67,
+    "PutM": 153,
+    "PutS": 442
+   },
+   "idle4": {
+    "GetM": 577,
+    "GetS": 973,
+    "PutE": 90,
+    "PutM": 193,
+    "PutS": 578
+   }
+  },
+  "marks": {
+   "burst0": 6,
+   "burst1": 5389,
+   "burst2": 11005,
+   "burst3": 25840,
+   "burst4": 130403,
+   "end": 134870,
+   "idle0": 5289,
+   "idle1": 10005,
+   "idle2": 15840,
+   "idle3": 30403,
+   "idle4": 134870
+  },
+  "ops": 8000,
+  "ops_by_tile": [
+   2000,
+   2000,
+   2000,
+   2000
+  ],
+  "power_states": {
+   "not_run_cycles": 100133,
+   "off_cycles": 98887,
+   "sleeps": 2,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "bursty_t5k"
+ },
+ "busy_private": {
+  "array_accesses": {
+   "l1": {
+    "read": 77922,
+    "write": 5842
+   },
+   "l2": {
+    "read": 68120,
+    "write": 1802
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 69253,
+  "marks": {},
+  "ops": 20000,
+  "ops_by_tile": [
+   5000,
+   5000,
+   5000,
+   5000
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "busy_private"
+ },
+ "busy_shared": {
+  "array_accesses": {
+   "l1": {
+    "read": 89924,
+    "write": 6358
+   },
+   "l2": {
+    "read": 67864,
+    "write": 1377
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 73508,
+  "marks": {},
+  "ops": 20000,
+  "ops_by_tile": [
+   5000,
+   5000,
+   5000,
+   5000
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "busy_shared"
+ },
+ "one_active": {
+  "array_accesses": {
+   "l1": {
+    "read": 75846,
+    "write": 5607
+   },
+   "l2": {
+    "read": 17304,
+    "write": 501
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 55268,
+  "marks": {},
+  "ops": 5000,
+  "ops_by_tile": [
+   5000,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "one_active"
+ },
+ "one_active_other": {
+  "array_accesses": {
+   "l1": {
+    "read": 0,
+    "write": 0
+   },
+   "l2": {
+    "read": 17248,
+    "write": 500
+   }
+  },
+  "array_accesses_at": {},
+  "cycles": 55241,
+  "marks": {},
+  "ops": 5000,
+  "ops_by_tile": [
+   0,
+   5000,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "one_active_other"
+ },
+ "sleep_clean": {
+  "array_accesses": {
+   "l1": {
+    "read": 1530,
+    "write": 256
+   },
+   "l2": {
+    "read": 4096,
+    "write": 128
+   }
+  },
+  "array_accesses_at": {
+   "clk_off": {
+    "l1": {
+     "read": 1274,
+     "write": 128
+    },
+    "l2": {
+     "read": 3072,
+     "write": 128
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 1530,
+     "write": 256
+    },
+    "l2": {
+     "read": 4096,
+     "write": 128
+    }
+   },
+   "filled": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "off": {
+    "l1": {
+     "read": 1274,
+     "write": 128
+    },
+    "l2": {
+     "read": 3072,
+     "write": 128
+    }
+   },
+   "refilled": {
+    "l1": {
+     "read": 1530,
+     "write": 256
+    },
+    "l2": {
+     "read": 4096,
+     "write": 128
+    }
+   },
+   "run": {
+    "l1": {
+     "read": 1274,
+     "write": 128
+    },
+    "l2": {
+     "read": 3072,
+     "write": 128
+    }
+   },
+   "sleep": {
+    "l1": {
+     "read": 256,
+     "write": 128
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "wake": {
+    "l1": {
+     "read": 1274,
+     "write": 128
+    },
+    "l2": {
+     "read": 3072,
+     "write": 128
+    }
+   }
+  },
+  "cycles": 7168,
+  "marks": {
+   "clk_off": 3731,
+   "end": 7168,
+   "filled": 2196,
+   "off": 3744,
+   "refilled": 6668,
+   "run": 5758,
+   "sleep": 2696,
+   "wake": 5744
+  },
+  "ops": 256,
+  "ops_by_tile": [
+   256,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 3061,
+   "off_cycles": 2001,
+   "sleeps": 1,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "sleep_clean"
+ },
+ "sleep_dirty": {
+  "array_accesses": {
+   "l1": {
+    "read": 1782,
+    "write": 384
+   },
+   "l2": {
+    "read": 4096,
+    "write": 256
+   }
+  },
+  "array_accesses_at": {
+   "clk_off": {
+    "l1": {
+     "read": 1526,
+     "write": 256
+    },
+    "l2": {
+     "read": 3072,
+     "write": 256
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 1782,
+     "write": 384
+    },
+    "l2": {
+     "read": 4096,
+     "write": 256
+    }
+   },
+   "filled": {
+    "l1": {
+     "read": 256,
+     "write": 255
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "off": {
+    "l1": {
+     "read": 1526,
+     "write": 256
+    },
+    "l2": {
+     "read": 3072,
+     "write": 256
+    }
+   },
+   "refilled": {
+    "l1": {
+     "read": 1782,
+     "write": 384
+    },
+    "l2": {
+     "read": 4096,
+     "write": 256
+    }
+   },
+   "run": {
+    "l1": {
+     "read": 1526,
+     "write": 256
+    },
+    "l2": {
+     "read": 3072,
+     "write": 256
+    }
+   },
+   "sleep": {
+    "l1": {
+     "read": 256,
+     "write": 256
+    },
+    "l2": {
+     "read": 2048,
+     "write": 128
+    }
+   },
+   "wake": {
+    "l1": {
+     "read": 1526,
+     "write": 256
+    },
+    "l2": {
+     "read": 3072,
+     "write": 256
+    }
+   }
+  },
+  "cycles": 7424,
+  "marks": {
+   "clk_off": 3987,
+   "end": 7424,
+   "filled": 2196,
+   "off": 4000,
+   "refilled": 6924,
+   "run": 6014,
+   "sleep": 2696,
+   "wake": 6000
+  },
+  "ops": 256,
+  "ops_by_tile": [
+   256,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 3317,
+   "off_cycles": 2001,
+   "sleeps": 1,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "sleep_dirty"
+ },
+ "sleep_empty": {
+  "array_accesses": {
+   "l1": {
+    "read": 128,
+    "write": 0
+   },
+   "l2": {
+    "read": 0,
+    "write": 0
+   }
+  },
+  "array_accesses_at": {
+   "clk_off": {
+    "l1": {
+     "read": 128,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "end": {
+    "l1": {
+     "read": 128,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "off": {
+    "l1": {
+     "read": 128,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "run": {
+    "l1": {
+     "read": 128,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "sleep": {
+    "l1": {
+     "read": 0,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   },
+   "wake": {
+    "l1": {
+     "read": 128,
+     "write": 0
+    },
+    "l2": {
+     "read": 0,
+     "write": 0
+    }
+   }
+  },
+  "cycles": 3166,
+  "marks": {
+   "clk_off": 639,
+   "end": 3166,
+   "off": 652,
+   "run": 2666,
+   "sleep": 506,
+   "wake": 2652
+  },
+  "ops": 0,
+  "ops_by_tile": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 2159,
+   "off_cycles": 2001,
+   "sleeps": 1,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "sleep_empty"
+ },
+ "sleeper_owns": {
+  "array_accesses": {
+   "l1": {
+    "read": 1766,
+    "write": 192
+   },
+   "l2": {
+    "read": 960,
+    "write": 48
+   }
+  },
+  "array_accesses_at": {
+   "end": {
+    "l1": {
+     "read": 1766,
+     "write": 192
+    },
+    "l2": {
+     "read": 960,
+     "write": 48
+    }
+   },
+   "idle": {
+    "l1": {
+     "read": 1670,
+     "write": 191
+    },
+    "l2": {
+     "read": 576,
+     "write": 48
+    }
+   },
+   "reads": {
+    "l1": {
+     "read": 1670,
+     "write": 192
+    },
+    "l2": {
+     "read": 576,
+     "write": 48
+    }
+   }
+  },
+  "cycles": 4734,
+  "marks": {
+   "end": 4534,
+   "idle": 1451,
+   "reads": 3451
+  },
+  "ops": 192,
+  "ops_by_tile": [
+   96,
+   96,
+   0,
+   0
+  ],
+  "power_states": {
+   "not_run_cycles": 0,
+   "off_cycles": 0,
+   "sleeps": 0,
+   "taken_back": 0
+  },
+  "seed": 7,
+  "workload": "sleeper_owns"
+ }
+}

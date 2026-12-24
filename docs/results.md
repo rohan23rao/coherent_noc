@@ -3,9 +3,9 @@
 Everything here is read from `results/` by `scripts/report.py`, which prints
 the tables and draws the plots. One directory per iteration: `bench.json`
 from simulation, `synth/*.json` from synthesis, `power/` from the power flow,
-from v5 the clock gating sweep and what the gating test counted, and from v6
+from v5 the clock gating sweep and what the gating test counted, from v6
 the delay of the isolation clamps and the cycles the power gating test
-measured.
+measured, and from v7 what the sleep policy test counted.
 
 ## How the numbers are produced
 
@@ -38,15 +38,17 @@ compiler for either library, so their timing is an assumption: 200 ps
 clock-to-data and 50 ps setup on ASAP7, 1200 ps and 300 ps on sky130. Cell
 and flop counts do not include the arrays.
 
-**Power.** One tile's four blocks, and from v6 its power controller and
-isolation clamps, from simulated activity on the mapped netlists.
+**Power.** One tile's four blocks, from v6 its power controller and
+isolation clamps and from v7 its sleep policy, from simulated activity on
+the mapped netlists.
 
 1. `make power-trace` runs seven workloads on the full system
    (`tb/tests/bench_power.py`, seed 7) and records every input and output of
    tile 0's L1, directory bank, network interface and router on every cycle,
    sampled in the middle of the cycle. From v6 there are five more
    workloads, for one sleep and one wake of the L1 and the same requests
-   without the sleep.
+   without the sleep. From v7 there are four more, the burst workload
+   under four sleep policies.
 2. `syn/power.py` replays each block's inputs into its mapped netlist. The
    cells are zero-delay models written from the Liberty functions; the SRAM
    black boxes are the behavioural array. Every output of the netlist is
@@ -90,11 +92,11 @@ Conditions, the same for every version:
 - The SRAM arrays are not in the Liberty and not in the power. There is a
   separate table below for what they would add under three assumptions, and
   it is not a measurement.
-- A tile here is the four blocks, and from v6 the power controller and the
-  clamps. The four message hold registers and the memory model are not
-  synthesized and not counted. Neither is the power switch, which has no
-  cell in either library, nor the clock gate in front of the L1's clock,
-  which is one cell in `tile_top`.
+- A tile here is the four blocks, from v6 the power controller and the
+  clamps, and from v7 the sleep policy. The four message hold registers
+  and the memory model are not synthesized and not counted. Neither is
+  the power switch, which has no cell in either library, nor the clock
+  gate in front of the L1's clock, which is one cell in `tile_top`.
 - Nothing was simulated without supply at gate level. The netlists have no
   supply pins. For the time an L1 is off its cells are counted as zero, and
   its clamped outputs are replayed as 0.
@@ -132,6 +134,7 @@ Conditions, the same for every version:
 
 | | clock, ns | hit, cycles | miss, cycles | miss, ns | ops / 1000 cycles | M ops / s | cells | flops |
 |---|---|---|---|---|---|---|---|---|
+| **v7** | 1.11 | 2 | 23 | 25.6 | 289 | 260 | 143,318 | 46,171 |
 | **v6** | 1.11 | 2 | 23 | 25.6 | 289 | 260 | 143,180 | 46,150 |
 | **v5** | 1.15 | 2 | 23 | 26.5 | 289 | 251 | 143,907 | 46,138 |
 | **v4*** | 1.10 | 2 | 23 | 25.3 | 289 | 262 | 226,680 | 46,127 |
@@ -158,6 +161,9 @@ out of synthesis 2,186 cells smaller. That is abc, not the design: the
 L1's RTL gained logic. It is the size of what this flow moves between two
 runs of nearly the same block, and I read the v5 and v6 clocks as equal.
 
+v7 adds the sleep policy (138 cells, 21 flops) to the tile. No other block
+was synthesized again.
+
 ![time for a miss](img/miss_time.png)
 
 ![cycles for a miss](img/miss_cycles.png)
@@ -166,32 +172,32 @@ runs of nearly the same block, and I read the v5 and v6 clocks as equal.
 
 ASAP7, typical corner (0.70 V, 25 C)
 
-| block | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|---|
-| L1 cache | 1.11 ns, 34.9k cells, 6,098 flops | 1.15 ns, 37.1k cells, 6,096 flops | 1.10 ns, 45.2k cells, 6,096 flops | 1.08 ns, 46.0k cells, 6,096 flops | 1.27 ns, 50.9k cells, 5,966 flops | 3.32 ns, 51.4k cells, 5,639 flops | no netlist |
-| L2 + directory | 0.95 ns (as v5) | 0.95 ns, 57.0k cells, 19,378 flops | 1.02 ns, 95.9k cells, 19,367 flops | 0.98 ns (as v2) | 0.98 ns (as v2) | 0.98 ns, 98.9k cells, 19,378 flops | 1.00 ns, 104.8k cells, 21,124 flops |
-| router | 0.78 ns (as v5) | 0.78 ns, 38.1k cells, 17,911 flops | 0.78 ns, 72.2k cells, 17,911 flops | 0.84 ns (as v3) | 0.84 ns, 78.0k cells, 17,965 flops | 1.27 ns (as v1) | 1.27 ns, 83.8k cells, 17,770 flops |
-| NIC | 0.77 ns (as v5) | 0.77 ns, 11.7k cells, 2,753 flops | 0.74 ns, 13.3k cells, 2,753 flops | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns, 13.6k cells, 2,753 flops |
+| block | v7 | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|---|
+| L1 cache | 1.11 ns (as v6) | 1.11 ns, 34.9k cells, 6,098 flops | 1.15 ns, 37.1k cells, 6,096 flops | 1.10 ns, 45.2k cells, 6,096 flops | 1.08 ns, 46.0k cells, 6,096 flops | 1.27 ns, 50.9k cells, 5,966 flops | 3.32 ns, 51.4k cells, 5,639 flops | no netlist |
+| L2 + directory | 0.95 ns (as v5) | 0.95 ns (as v5) | 0.95 ns, 57.0k cells, 19,378 flops | 1.02 ns, 95.9k cells, 19,367 flops | 0.98 ns (as v2) | 0.98 ns (as v2) | 0.98 ns, 98.9k cells, 19,378 flops | 1.00 ns, 104.8k cells, 21,124 flops |
+| router | 0.78 ns (as v5) | 0.78 ns (as v5) | 0.78 ns, 38.1k cells, 17,911 flops | 0.78 ns, 72.2k cells, 17,911 flops | 0.84 ns (as v3) | 0.84 ns, 78.0k cells, 17,965 flops | 1.27 ns (as v1) | 1.27 ns, 83.8k cells, 17,770 flops |
+| NIC | 0.77 ns (as v5) | 0.77 ns (as v5) | 0.77 ns, 11.7k cells, 2,753 flops | 0.74 ns, 13.3k cells, 2,753 flops | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns (as v1) | 0.94 ns, 13.6k cells, 2,753 flops |
 
 ![clock period by block](img/clock_period.png)
 
 ASAP7, slow corner (0.63 V, 100 C)
 
-| block | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|---|
-| L1 cache | 1.67 ns | 1.72 ns | 1.65 ns | 1.61 ns | 1.92 ns | 4.96 ns | no netlist |
-| L2 + directory | 1.41 ns (as v5) | 1.41 ns | 1.53 ns | 1.47 ns (as v2) | 1.47 ns (as v2) | 1.47 ns | 1.50 ns |
-| router | 1.17 ns (as v5) | 1.17 ns | 1.17 ns | 1.27 ns (as v3) | 1.27 ns | 1.92 ns (as v1) | 1.92 ns |
-| NIC | 1.16 ns (as v5) | 1.16 ns | 1.10 ns | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns |
+| block | v7 | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|---|
+| L1 cache | 1.67 ns (as v6) | 1.67 ns | 1.72 ns | 1.65 ns | 1.61 ns | 1.92 ns | 4.96 ns | no netlist |
+| L2 + directory | 1.41 ns (as v5) | 1.41 ns (as v5) | 1.41 ns | 1.53 ns | 1.47 ns (as v2) | 1.47 ns (as v2) | 1.47 ns | 1.50 ns |
+| router | 1.17 ns (as v5) | 1.17 ns (as v5) | 1.17 ns | 1.17 ns | 1.27 ns (as v3) | 1.27 ns | 1.92 ns (as v1) | 1.92 ns |
+| NIC | 1.16 ns (as v5) | 1.16 ns (as v5) | 1.16 ns | 1.10 ns | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns (as v1) | 1.41 ns |
 
 sky130, typical corner (1.80 V, 25 C)
 
-| block | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|---|
-| L1 cache | 6.32 ns | 6.56 ns | 5.95 ns | 6.42 ns | 7.30 ns | 20.81 ns | no netlist |
-| L2 + directory | 6.07 ns (as v5) | 6.07 ns | 6.48 ns | 6.52 ns (as v2) | 6.52 ns (as v2) | 6.52 ns | 6.47 ns |
-| router | 5.75 ns (as v5) | 5.75 ns | 5.04 ns | 5.38 ns (as v3) | 5.38 ns | 9.03 ns (as v1) | 9.03 ns |
-| NIC | 4.30 ns (as v5) | 4.30 ns | 4.38 ns | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns |
+| block | v7 | v6 | v5 | v4* | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|---|
+| L1 cache | 6.32 ns (as v6) | 6.32 ns | 6.56 ns | 5.95 ns | 6.42 ns | 7.30 ns | 20.81 ns | no netlist |
+| L2 + directory | 6.07 ns (as v5) | 6.07 ns (as v5) | 6.07 ns | 6.48 ns | 6.52 ns (as v2) | 6.52 ns (as v2) | 6.52 ns | 6.47 ns |
+| router | 5.75 ns (as v5) | 5.75 ns (as v5) | 5.75 ns | 5.04 ns | 5.38 ns (as v3) | 5.38 ns | 9.03 ns (as v1) | 9.03 ns |
+| NIC | 4.30 ns (as v5) | 4.30 ns (as v5) | 4.30 ns | 4.38 ns | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns (as v1) | 4.71 ns |
 
 v5 is the first version with clock gates. On ASAP7 the directory bank got
 faster (1.02 to 0.95 ns, the enable muxes are off its paths) and the L1 got
@@ -212,21 +218,24 @@ netlists. The L1 moved from 1.15 to 1.11 ns on ASAP7 and from 6.56 to
 path. The power controller (0.35 ns) and the clamps are not in the table;
 they are under [Power gating](#power-gating).
 
+In v7 none of the four blocks was synthesized again. The sleep policy
+(0.40 ns) is under [Sleep policy](#sleep-policy).
+
 ## Latency and throughput
 
-| cycles, best case | v6 | v5 | v4 | v3 | v2 | v1 |
-|---|---|---|---|---|---|---|
-| load, hit | 2 | 2 | 2 | 2 | 2 | 2 |
-| store, hit | 2 | 2 | 2 | 2 | 2 | 2 |
-| load miss, line in L2, home tile | 19 | 19 | 19 | 19 | 20 | 20 |
-| load miss, line in L2, 1 hop | 23 | 23 | 23 | 23 | 26 | 26 |
-| load miss, line in L2, 2 hops | 27 | 27 | 27 | 27 | 32 | 32 |
-| load miss, from memory, 1 hop | 35 | 35 | 35 | 35 | 38 | 38 |
-| load, line owned by another core | 32 | 32 | 32 | 32 | 34 | 34 |
-| store, line owned by another core | 36 | 36 | 36 | 36 | 40 | 40 |
-| store upgrade, 3 sharers to invalidate | 39 | 39 | 39 | 39 | 46 | 46 |
-| 4 cores, random over 512 lines, ops/kcycle | 289 | 289 | 289 | 289 | 269 | 269 |
-| 4 cores, random over 16 lines, ops/kcycle | 272 | 272 | 272 | 272 | 249 | 253 |
+| cycles, best case | v7 | v6 | v5 | v4 | v3 | v2 | v1 |
+|---|---|---|---|---|---|---|---|
+| load, hit | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
+| store, hit | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
+| load miss, line in L2, home tile | 19 | 19 | 19 | 19 | 19 | 20 | 20 |
+| load miss, line in L2, 1 hop | 23 | 23 | 23 | 23 | 23 | 26 | 26 |
+| load miss, line in L2, 2 hops | 27 | 27 | 27 | 27 | 27 | 32 | 32 |
+| load miss, from memory, 1 hop | 35 | 35 | 35 | 35 | 35 | 38 | 38 |
+| load, line owned by another core | 32 | 32 | 32 | 32 | 32 | 34 | 34 |
+| store, line owned by another core | 36 | 36 | 36 | 36 | 36 | 40 | 40 |
+| store upgrade, 3 sharers to invalidate | 39 | 39 | 39 | 39 | 39 | 46 | 46 |
+| 4 cores, random over 512 lines, ops/kcycle | 289 | 289 | 289 | 289 | 289 | 269 | 269 |
+| 4 cores, random over 16 lines, ops/kcycle | 272 | 272 | 272 | 272 | 272 | 249 | 253 |
 
 The 512-line run is mostly private data: misses and evictions. The 16-line
 run is four cores fighting over the same lines, so most stores have to take
@@ -331,11 +340,14 @@ the block's gate only. The other three blocks are v5's netlists.
 ## Power
 
 One tile: its L1, its L2 and directory bank, its network interface and its
-router, and from v6 its power controller and its isolation clamps. Every
+router, from v6 its power controller and its isolation clamps, and from v7
+its sleep policy. Every
 table gives the tile and the L1 on its own. The L1 is 13% of the tile's
-flops, and 20% of its cells in v4, 26% in v5 and 24% in v6, so a saving in
+flops, and 20% of its cells in v4, 26% in v5 and 24% in v6 and v7, so a saving in
 the L1 is a much smaller saving in the tile; I never quote one as the
 other.
+
+![tile power by version](img/tile_power.png)
 
 The seven workloads, all on the full system with four cores, recorded at
 tile 0:
@@ -359,15 +371,43 @@ tile 0:
 The seed is fixed (7), so the traces are the same on every run. The v5
 traces are byte for byte the v4 traces. In v6 the traces of the bank, the
 network interface and the router are byte for byte the same again; the
-L1's differ only in its new ports.
+L1's differ only in its new ports. In v7 the traces of all six blocks of
+v6 are byte for byte v6's on every workload v6 has.
 
 ### ASAP7, typical corner
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v7** | 0.20 | 7.05 | 0.05 | 1.88 | 129.5 |
 | **v6** | 0.20 | 7.04 | 0.05 | 1.88 | 129.5 |
 | **v5** | 0.19 | 7.02 | 0.05 | 1.87 | 129.0 |
 | **v4** | 56.43 | 57.08 | 7.46 | 7.66 | 1048.9 |
+
+v7, by workload:
+
+| workload | cycles | tile, mW | clock and flops, mW | logic, mW | leakage, uW | L1 alone, mW | pJ per operation |
+|---|---|---|---|---|---|---|---|
+| all four cores idle | 5,006 | 0.20 | 0.18 | 0.004 | 21.6 | 0.05 |  |
+| another core busy, this one idle | 55,241 | 2.01 | 1.85 | 0.138 | 21.7 | 0.05 |  |
+| this core busy, the others idle | 55,268 | 5.58 | 4.93 | 0.627 | 21.7 | 1.96 | 77.1 |
+| all busy, 512 lines | 69,253 | 7.22 | 6.13 | 1.077 | 21.8 | 1.86 | 125.1 |
+| all busy, 16 contended lines | 73,508 | 7.05 | 6.02 | 1.006 | 21.8 | 1.88 | 129.5 |
+| bursts with idle gaps | 134,920 | 1.41 | 1.21 | 0.178 | 21.8 | 0.36 | 119.2 |
+| idle owner serves another core's reads | 4,734 | 2.64 | 2.41 | 0.207 | 21.7 | 0.75 | 162.8 |
+
+v7, by block:
+
+| block | idle, mW | busy, mW | busy: clock and flops | busy: logic | leakage, uW | share of busy tile |
+|---|---|---|---|---|---|---|
+| L1 cache | 0.05 | 1.88 | 1.60 | 0.279 | 3.6 | 27% |
+| L2 + directory | 0.04 | 1.06 | 0.92 | 0.130 | 8.9 | 15% |
+| router | 0.09 | 3.41 | 3.05 | 0.348 | 7.7 | 48% |
+| NIC | 0.01 | 0.68 | 0.44 | 0.246 | 1.5 | 10% |
+| tile | 0.20 | 7.05 | 6.02 | 1.006 | 21.8 | 100% |
+
+v7 is v6 with the sleep policy built in and its timeout off. The policy
+block uses 2.4 uW whether the tile is idle or busy; its counter has its
+own clock gate and is not clocked unless the count has to change.
 
 v6, by workload:
 
@@ -465,9 +505,34 @@ a busy one does. The logic is 2% of a busy tile and leakage is 0.04%.
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v7** | 0.39 | 4.21 | 0.07 | 1.10 | 108.4 |
 | **v6** | 0.39 | 4.21 | 0.07 | 1.10 | 108.3 |
 | **v5** | 0.38 | 4.20 | 0.08 | 1.09 | 108.0 |
 | **v4** | 31.78 | 32.13 | 4.21 | 4.32 | 826.7 |
+
+v7, by workload:
+
+| workload | cycles | tile, mW | clock and flops, mW | logic, mW | leakage, uW | L1 alone, mW | pJ per operation |
+|---|---|---|---|---|---|---|---|
+| all four cores idle | 5,006 | 0.39 | 0.10 | 0.002 | 289.2 | 0.07 |  |
+| another core busy, this one idle | 55,241 | 1.40 | 1.03 | 0.076 | 291.1 | 0.07 |  |
+| this core busy, the others idle | 55,268 | 3.39 | 2.75 | 0.347 | 293.1 | 1.14 | 65.6 |
+| all busy, 512 lines | 69,253 | 4.31 | 3.42 | 0.595 | 295.7 | 1.08 | 104.5 |
+| all busy, 16 contended lines | 73,508 | 4.21 | 3.36 | 0.557 | 295.4 | 1.10 | 108.4 |
+| bursts with idle gaps | 134,920 | 1.07 | 0.68 | 0.098 | 295.4 | 0.25 | 126.4 |
+| idle owner serves another core's reads | 4,734 | 1.75 | 1.34 | 0.114 | 291.8 | 0.47 | 151.1 |
+
+v7, by block:
+
+| block | idle, mW | busy, mW | busy: clock and flops | busy: logic | leakage, uW | share of busy tile |
+|---|---|---|---|---|---|---|
+| L1 cache | 0.07 | 1.10 | 0.89 | 0.154 | 49.8 | 26% |
+| L2 + directory | 0.14 | 0.70 | 0.51 | 0.072 | 120.3 | 17% |
+| router | 0.15 | 2.00 | 1.70 | 0.192 | 103.8 | 47% |
+| NIC | 0.02 | 0.40 | 0.24 | 0.137 | 20.3 | 10% |
+| tile | 0.39 | 4.21 | 3.36 | 0.557 | 295.4 | 100% |
+
+The sleep policy is 1.6 uW here.
 
 v6, by workload:
 
@@ -550,9 +615,34 @@ Leakage is 14 times higher than at the typical corner (0.34 mW against
 
 | | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW | L1 alone, busy, mW | tile energy per operation, busy, pJ |
 |---|---|---|---|---|---|
+| **v7** | 0.81 | 31.24 | 0.21 | 9.03 | 3674.2 |
 | **v6** | 0.80 | 31.23 | 0.21 | 9.03 | 3672.9 |
 | **v5** | 0.74 | 31.16 | 0.21 | 9.03 | 3664.4 |
 | **v4** | 272.79 | 280.21 | 36.05 | 38.08 | 32955.9 |
+
+v7, by workload:
+
+| workload | cycles | tile, mW | clock and flops, mW | logic, mW | leakage, uW | L1 alone, mW | pJ per operation |
+|---|---|---|---|---|---|---|---|
+| all four cores idle | 5,006 | 0.81 | 0.80 | 0.011 | 0.9 | 0.21 |  |
+| another core busy, this one idle | 55,241 | 9.14 | 8.49 | 0.643 | 0.9 | 0.20 |  |
+| this core busy, the others idle | 55,268 | 26.26 | 22.96 | 3.303 | 0.9 | 9.65 | 2322.4 |
+| all busy, 512 lines | 69,253 | 32.52 | 27.03 | 5.491 | 0.8 | 9.09 | 3603.2 |
+| all busy, 16 contended lines | 73,508 | 31.24 | 26.11 | 5.128 | 0.8 | 9.03 | 3674.2 |
+| bursts with idle gaps | 134,920 | 6.22 | 5.32 | 0.905 | 0.8 | 1.69 | 3358.4 |
+| idle owner serves another core's reads | 4,734 | 12.26 | 11.21 | 1.048 | 0.9 | 3.60 | 4836.6 |
+
+v7, by block:
+
+| block | idle, mW | busy, mW | busy: clock and flops | busy: logic | leakage, uW | share of busy tile |
+|---|---|---|---|---|---|---|
+| L1 cache | 0.21 | 9.03 | 7.46 | 1.575 | 0.1 | 29% |
+| L2 + directory | 0.15 | 4.31 | 3.74 | 0.570 | 0.4 | 14% |
+| router | 0.36 | 14.67 | 13.11 | 1.567 | 0.3 | 47% |
+| NIC | 0.03 | 3.14 | 1.74 | 1.400 | 0.1 | 10% |
+| tile | 0.81 | 31.24 | 26.11 | 5.128 | 0.8 | 100% |
+
+The sleep policy is 11.2 uW here, the controller 59 uW.
 
 v6, by workload:
 
@@ -643,7 +733,10 @@ OpenSTA reports how many pins got their activity from the simulation.
   gone the flops are a larger share of its pins.
 - ASAP7, v6: the same range. The L1, the controller and the clamps are
   the new netlists; the other three blocks are v5's.
-- sky130: 100.0% of all pins in all three versions.
+- ASAP7, v7: the same range. The sleep policy is the one new netlist:
+  96.2% of all its pins and 100.0% of the pins on a net.
+- sky130: 99.7% to 100.0% of all pins in v7, where the sleep policy is the
+  99.7%, and 100.0% in the three versions before it.
 
 The first sky130 run had 81.5%. yosys names a flattened net after the RTL
 signal, with brackets in an escaped identifier, and on sky130 the flop
@@ -663,6 +756,18 @@ model. The only public ASAP7 memory model I found is FakeRAM2.0's
 ships, so they are placeholders and not characterized values. I use them as
 the top of a sweep (2.69 pJ per access, 129 uW per array) and show 10 and
 100 times less next to it. The accesses are counted in simulation.
+
+v7:
+
+| workload | L1 accesses per 1000 cycles | L2 accesses per 1000 cycles | measured tile, mW | arrays at 0.027 pJ, 1.3 uW: mW | arrays at 0.27 pJ, 13.0 uW: mW | arrays at 2.69 pJ, 129.0 uW: mW |
+|---|---|---|---|---|---|---|
+| all four cores idle | 0 | 0 | 0.20 | 0.013 | 0.130 | 1.290 |
+| another core busy, this one idle | 0 | 321 | 2.01 | 0.020 | 0.199 | 1.981 |
+| this core busy, the others idle | 1474 | 322 | 5.58 | 0.052 | 0.518 | 5.155 |
+| all busy, 512 lines | 1210 | 1010 | 7.22 | 0.061 | 0.609 | 6.066 |
+| all busy, 16 contended lines | 1310 | 942 | 7.05 | 0.062 | 0.616 | 6.136 |
+| bursts with idle gaps | 174 | 166 | 1.41 | 0.020 | 0.204 | 2.022 |
+| idle owner serves another core's reads | 414 | 213 | 2.64 | 0.027 | 0.265 | 2.638 |
 
 v6:
 
@@ -935,12 +1040,181 @@ controller goes back to `RUN`. The worst state to arrive in is `DRAIN`,
 just before the point of no return: the request waits for the whole way
 down and the whole way up.
 
+## Sleep policy
+
+v7. Each tile has a block that asks for its L1 to be switched off after an
+idle timeout. What it is and the argument around it are in
+[power.md](power.md). This section is what it costs and whether it pays.
+
+### What it adds
+
+| | ASAP7, typical | ASAP7, slow | sky130, typical |
+|---|---|---|---|
+| sleep policy, cells | 138 | | 156 |
+| sleep policy, flops | 21 | | 21 |
+| sleep policy, clock gates | 2 | | 2 |
+| sleep policy, minimum period | 0.40 ns | 0.61 ns | 3.18 ns |
+| sleep policy, power, tile idle or busy | 2.4 uW | 1.6 uW | 11.2 uW |
+| sleep policy, power, average of the run with the 20,000-cycle timeout | 10.2 uW | 5.9 uW | 48.1 uW |
+| cycles added while awake | 0 | 0 | 0 |
+
+Of the two clock gates, one is the instance in the RTL in front of the 20
+flops of the counter. The other is the gate synthesis puts in front of the
+same flops for their enable, behind the first. The second one is
+redundant, and I left it rather than add a flow option for one block.
+
+None of the four blocks, the controller or the clamps was synthesized
+again; they are v6's netlists. The traces of all six on the twelve
+workloads of v6 are byte for byte v6's.
+
+### Five policies on the burst workload
+
+The burst workload under five policies, all four tiles with the same one:
+never sleeping, an idle timeout of 1,000, 5,000 and 20,000 cycles, and an
+oracle. The oracle asks for the sleep on the first idle cycle of the
+100,000-cycle gap, in no other gap, and takes the request back 14 cycles
+before the next burst, so the L1s are running again when it starts. The
+switch delay is 8 cycles.
+
+- **sleeps**: times the L1 of tile 0 reached `OFF`. With the 1,000 and
+  5,000-cycle timeouts it also sleeps in the 10,000-cycle gap. With the
+  1,000-cycle timeout it starts to go down at the end of the 1,000-cycle
+  gap as well and is taken back by the burst.
+- **cycles for the bursts**: from the first request of each burst to its
+  last response, summed over the five.
+- **tile energy**: the whole tile over the whole run, with the L1's
+  leakage taken out for the cycles it had no supply.
+- **off saves leakage only**: the same energy with the idle L1's dynamic
+  power put back for the cycles it was off. That is the run as it would
+  be if a stopped L1 used only its leakage, which is what a clock tree
+  with one gate in front of the L1 would leave. See "Break-even idle
+  time" above.
+- **energy x delay**: tile energy times the cycles for the bursts.
+
+ASAP7, typical corner, 1.25 ns clock:
+
+| policy | sleeps | L1 off, share of the run | cycles for the bursts | slower by | tile energy, nJ | against never | against never, off saves leakage only | energy x delay, against never |
+|---|---|---|---|---|---|---|---|---|
+| never sleep | 0 | 0% | 23,814 | +0.0% | 238.3 | +0.0% | +0.0% | +0.0% |
+| timeout, 1,000 cycles | 2 | 79% | 23,741 | -0.3% | 241.1 | +1.2% | +3.6% | +0.9% |
+| timeout, 5,000 cycles | 2 | 73% | 23,764 | -0.2% | 241.7 | +1.4% | +3.6% | +1.2% |
+| timeout, 20,000 cycles | 1 | 59% | 23,695 | -0.5% | 238.0 | -0.1% | +1.7% | -0.6% |
+| oracle: off for the 100,000-cycle gap | 1 | 74% | 23,681 | -0.6% | 235.8 | -1.1% | +1.2% | -1.6% |
+
+At the typical corner nothing pays. The oracle saves 1.1% of the tile's
+energy, the two short timeouts lose, the long one comes out even. If
+switching off saves only leakage, every policy loses.
+
+ASAP7, slow corner (0.63 V, 100 C), 1.75 ns clock, where the L1 leaks
+50 uW and not 3.7 uW:
+
+| policy | sleeps | L1 off, share of the run | cycles for the bursts | slower by | tile energy, nJ | against never | against never, off saves leakage only | energy x delay, against never |
+|---|---|---|---|---|---|---|---|---|
+| never sleep | 0 | 0% | 23,814 | +0.0% | 252.9 | +0.0% | +0.0% | +0.0% |
+| timeout, 1,000 cycles | 2 | 79% | 23,741 | -0.3% | 245.7 | -2.8% | -1.1% | -3.1% |
+| timeout, 5,000 cycles | 2 | 73% | 23,764 | -0.2% | 246.8 | -2.4% | -0.7% | -2.6% |
+| timeout, 20,000 cycles | 1 | 59% | 23,695 | -0.5% | 245.6 | -2.9% | -1.6% | -3.4% |
+| oracle: off for the 100,000-cycle gap | 1 | 74% | 23,681 | -0.6% | 242.1 | -4.3% | -2.6% | -4.8% |
+
+Here every policy saves 2% to 4%, and still saves when only leakage is
+counted.
+
+The same five runs with the arrays at the top of the placeholder sweep.
+This is an assumption, not a measurement (see "What the arrays would
+add"). ASAP7, typical corner:
+
+| policy | sleeps | L1 off, share of the run | cycles for the bursts | slower by | tile energy, nJ | against never | against never, off saves leakage only | energy x delay, against never |
+|---|---|---|---|---|---|---|---|---|
+| never sleep | 0 | 0% | 23,814 | +0.0% | 579.4 | +0.0% | +0.0% | +0.0% |
+| timeout, 1,000 cycles | 2 | 79% | 23,741 | -0.3% | 551.3 | -4.9% | -3.9% | -5.1% |
+| timeout, 5,000 cycles | 2 | 73% | 23,764 | -0.2% | 554.2 | -4.3% | -3.4% | -4.5% |
+| timeout, 20,000 cycles | 1 | 59% | 23,695 | -0.5% | 554.0 | -4.4% | -3.7% | -4.9% |
+| oracle: off for the 100,000-cycle gap | 1 | 74% | 23,681 | -0.6% | 545.3 | -5.9% | -5.0% | -6.4% |
+
+ASAP7, slow corner, the same assumption:
+
+| policy | sleeps | L1 off, share of the run | cycles for the bursts | slower by | tile energy, nJ | against never | against never, off saves leakage only | energy x delay, against never |
+|---|---|---|---|---|---|---|---|---|
+| never sleep | 0 | 0% | 23,814 | +0.0% | 681.0 | +0.0% | +0.0% | +0.0% |
+| timeout, 1,000 cycles | 2 | 79% | 23,741 | -0.3% | 629.0 | -7.6% | -7.0% | -7.9% |
+| timeout, 5,000 cycles | 2 | 73% | 23,764 | -0.2% | 633.6 | -7.0% | -6.3% | -7.2% |
+| timeout, 20,000 cycles | 1 | 59% | 23,695 | -0.5% | 638.2 | -6.3% | -5.8% | -6.7% |
+| oracle: off for the 100,000-cycle gap | 1 | 74% | 23,681 | -0.6% | 625.8 | -8.1% | -7.5% | -8.6% |
+
+### One sleep on this workload
+
+What the L1 of tile 0 sent around the 100,000-cycle gap, counted in
+simulation. "Lines given back" are the PutS, PutE and PutM of the flush.
+The last burst is the one after the gap: 400 requests on tile 0. "First
+response" is the time from the first request of that burst to the first
+response on any core.
+
+| policy | lines given back in the 100,000-cycle gap: S, E, M | last burst: misses | evictions | cycles | first response, cycles |
+|---|---|---|---|---|---|
+| never sleep | 0, 0, 0 | 292 | 157 | 4,586 | 3 |
+| timeout, 1,000 cycles | 64, 4, 17 | 313 | 114 | 4,467 | 35 |
+| timeout, 5,000 cycles | 64, 4, 17 | 313 | 114 | 4,467 | 35 |
+| timeout, 20,000 cycles | 62, 6, 16 | 313 | 114 | 4,467 | 35 |
+| oracle: off for the 100,000-cycle gap | 62, 6, 16 | 313 | 114 | 4,453 | 21 |
+
+The L1 held 84 lines when it was told to sleep, most of them shared, and
+a shared line leaves without data. After the gap the burst misses 313
+times with an empty L1 and 292 times with a full one: four cores write
+the same 256 lines, so what the L1 kept through the gap was mostly stale.
+Sleeping adds 21 misses and saves 43 evictions, and the burst is 133
+cycles shorter. With a timeout the L1 is still off when the burst
+arrives, and the first response comes 32 cycles later than awake.
+
+The run of the oracle and the run that never sleeps differ by one sleep
+per tile. With the saving per idle cycle from "Break-even idle time"
+above, their difference gives what that sleep cost and how long a gap has
+to be for it to pay. Next to it, the worst case measured there:
+
+| | full L1, 128 lines in M, read again by the same core | burst workload, the 100,000-cycle gap |
+|---|---|---|
+| energy of one sleep over staying awake, typical corner | 16.3 nJ | 3.3 nJ |
+| energy of one sleep over staying awake, slow corner | 12.8 nJ | 2.2 nJ |
+| saved while off, typical corner | 46.8 uW | 46.8 uW |
+| saved while off, slow corner | 74.3 uW | 74.3 uW |
+| break-even idle time, typical corner | 279,573 cycles | 55,688 cycles |
+| break-even idle time, slow corner | 98,798 cycles | 17,026 cycles |
+| break-even if off saves the L1's leakage only, typical corner | 3,537,920 cycles | 695,746 cycles |
+| break-even if off saves the L1's leakage only, slow corner | 146,396 cycles | 24,870 cycles |
+
+On this workload a sleep costs a fifth of the worst case. Its break-even
+at the typical corner is under the longest gap (100,000 cycles) and over
+the next one (10,000), which is why the oracle saves a little and the
+short timeouts lose. Counting leakage only it is seven times the longest
+gap.
+
+![break-even idle time](img/break_even.png)
+
+### From the sleep policy test
+
+`test_sleep_policy.py`, on the RTL with the shipped liveness bounds as
+assertions in the last two rows.
+
+| | |
+|---|---|
+| timeout 300 cycles: idle cycles before the L1 leaves `RUN` | 303 |
+| the request that wakes it waits for `RUN`, switch delay 2 | 7 cycles |
+| tile 0 never sleeps, switch delay 255: oldest miss, oldest directory transaction | 148 and 98 cycles, bounds 1000 and 500 |
+| tile 0 sleeps, switch delay 255: oldest miss, oldest directory transaction | 132 and 98 cycles, bounds 1000 and 500 |
+| random run: requests, sleeps that reached `OFF`, taken back on the way down | 20,005, 344, 131 |
+| random run: share of time the L1s were out of `RUN` | 42% |
+
+The request that wakes the L1 waits 5 cycles plus the switch delay, as in
+v6. The oldest miss and the oldest directory transaction on the other
+tiles are no older when tile 0 keeps going to sleep behind the slowest
+switch than when it never sleeps.
+
 ## Versions
 
 The commit each set of results was measured at.
 
 | | commit |
 |---|---|
+| v7 | `47b4324` |
 | v6 | `3b2c798` |
 | v5 | `4b4bd9f` |
 | v4*, v4 power | `4252ec0` |

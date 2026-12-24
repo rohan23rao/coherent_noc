@@ -1,0 +1,60 @@
+{
+  "top": "sleep_policy",
+  "pdk": "asap7",
+  "corner": "tt",
+  "target_ps": 250.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 138,
+  "flops": 21,
+  "area_um2": 18.34164,
+  "fanout_buffers": 0,
+  "clockgate_min_flops": 8,
+  "max_clock_loads": 32,
+  "clock_gates": 2,
+  "flops_by_gate_depth": {
+    "0": 1,
+    "2": 20
+  },
+  "root_gate_only": {
+    "expired_q": 1
+  },
+  "sram_clk_to_q_ps": 200,
+  "sram_setup_ps": 50,
+  "min_period_ns": 0.3977,
+  "critical_path": {
+    "start": "idle_q_$_DFF_PN0__Q_6",
+    "end": "idle_q_$_DFF_PN0__Q_1",
+    "levels": 12,
+    "clock_gate_enable": {
+      "slack_ns": 0.004,
+      "start": "timeout_i[1]"
+    }
+  },
+  "fmax_mhz": 2514.4,
+  "worst_stage_ns": 0.0715,
+  "worst_stage_fanout": 9,
+  "yosys_version": "0.70",
+  "yosys_seconds": 4.4,
+  "liberty": "asap7_rvt_tt.lib",
+  "outdir": "syn/out/v7/sleep_policy.asap7.tt",
+  "tried": [
+    {
+      "target_ps": 250.0,
+      "critical_path_ns": 0.3977,
+      "cells": 138,
+      "area_um2": 18.34164
+    },
+    {
+      "target_ps": 1000.0,
+      "critical_path_ns": 0.4767,
+      "cells": 138,
+      "area_um2": 17.74386
+    }
+  ],
+  "corners": {
+    "tt": 0.3977,
+    "ss": 0.6061
+  }
+}

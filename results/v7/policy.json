@@ -1,0 +1,36 @@
+{
+ "liveness": {
+  "mshr_bound": 1000,
+  "sw_delay": 255,
+  "tbe_bound": 500,
+  "tile 0 never sleeps": {
+   "cycles": 29175,
+   "requests": 10019,
+   "tile0_sleeps": 0,
+   "worst_mshr_age": 148,
+   "worst_tbe_age": 98
+  },
+  "tile 0 sleeps": {
+   "cycles": 34635,
+   "requests": 10015,
+   "tile0_sleeps": 10,
+   "worst_mshr_age": 132,
+   "worst_tbe_age": 98
+  }
+ },
+ "stress": {
+  "aborted_on_the_way_down": 131,
+  "cycles": 367317,
+  "requests": 20005,
+  "share_of_time_out_of_run": 0.42,
+  "sleeps": 344,
+  "worst_mshr_age": 619,
+  "worst_tbe_age": 535
+ },
+ "timeout": {
+  "idle_cycles_before_quiesce": 303,
+  "sw_delay": 2,
+  "timeout_cycles": 300,
+  "wake_cycles": 7
+ }
+}
