@@ -78,12 +78,12 @@ report "simulation-only system tasks must be inside \`ifndef SYNTHESIS" "$hits"
 # 6. Clocks. Only clk_gate.sv may compute a clock. Everywhere else a clock is
 #    named clk, clk_g or clk_i, is only ever a bare name in a sensitivity list
 #    or a port connection, and the one assignment allowed is the bypass
-#    `assign clk_g = clk;` for CLK_GATE_EN = 0. A clock enable (*clk_en) is
-#    ordinary logic.
+#    `assign clk_g = clk;` for a gate that is not built. A clock enable
+#    (*clk_en, *clk_en_o) is ordinary logic.
 others() { code_lines | grep -v '/lib/clk_gate\.sv:'; }
 hits=$(others | grep -E '\bassign[[:space:]]+[A-Za-z_0-9]*clk[A-Za-z_0-9]*[[:space:]]*=' \
        | grep -vE 'assign[[:space:]]+clk_g[[:space:]]*=[[:space:]]*clk[[:space:]]*;' \
-       | grep -vE 'assign[[:space:]]+[A-Za-z_0-9]*clk_en[[:space:]]*=' || true)
+       | grep -vE 'assign[[:space:]]+[A-Za-z_0-9]*clk_en(_o)?[[:space:]]*=' || true)
 report "a clock may only be assigned in clk_gate.sv (or bypassed with 'assign clk_g = clk;')" "$hits"
 
 hits=$(others | grep -E '\b(always_latch|negedge[[:space:]]+[A-Za-z_0-9]*clk)' || true)

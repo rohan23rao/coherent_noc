@@ -30,3 +30,10 @@ sim/noc_perf.json
 sim/noc_credit_sweep.json
 sim/power/
 sim/gating/
+
+# Written by the power gating, isolation, UPF and formal checks
+sim/power_gating/
+sim/pwr_invisible/
+sim/fourstate/
+sim/formal/
+sim/upf/

@@ -95,6 +95,9 @@ module coh_direct_top
       .core_resp_valid_o(core_resp_valid_o[t]),
       .core_resp_tag_o  (core_resp_tag_o[t]),
       .core_resp_rdata_o(core_resp_rdata_o[t]),
+      // no power controller in this harness: the cache is never flushed
+      .quiesce_i (1'b0), .flush_i (1'b0),
+      .quiet_o (), .flush_done_o (), .idle_o (),
       .vn0_valid_o (l1_vn0_raw_valid[t]), .vn0_ready_i (l1_vn0_raw_ready[t]),
       .vn0_msg_o   (l1_vn0_raw_msg[t]),
       .vn1_valid_i (l1_vn1_valid[t]), .vn1_ready_o (l1_vn1_ready[t]),

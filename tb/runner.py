@@ -58,12 +58,16 @@ def lib(name: str) -> Path:
 
 # Modules any block may instantiate. Added to every build, so a test's own
 # source list only has to name the block under test and its submodules.
-COMMON_SOURCES = [lib("clk_gate")]
+COMMON_SOURCES = [lib("clk_gate"),
+                  RTL_DIR / "pwr" / "pwr_ctrl.sv",
+                  RTL_DIR / "pwr" / "l1_iso.sv",
+                  RTL_DIR / "pwr" / "pwr_switch_model.sv",
+                  RTL_DIR / "pwr" / "pwr_off_model.sv"]
 
 # Parameters that switch a feature for the whole design. Setting one of these
 # in the environment (`make test CLK_GATE_EN=0`) overrides it on every
 # toplevel that has it, so the whole suite runs with the feature off.
-SWITCHES = ("CLK_GATE_EN",)
+SWITCHES = ("CLK_GATE_EN", "PWR_GATE_EN")
 
 
 def _switch_overrides(toplevel: str, sources: list) -> dict:

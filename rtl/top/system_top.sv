@@ -14,7 +14,9 @@ module system_top
   parameter int unsigned MSHR_TO     = MSHR_TIMEOUT,
   parameter int unsigned CYCLE_CNT_W = 48,
   // 0 leaves every clock free-running; the result is the same cycle for cycle
-  parameter bit          CLK_GATE_EN = 1'b1
+  parameter bit          CLK_GATE_EN = 1'b1,
+  // 0 builds no power controller, clock gate or isolation around the L1s
+  parameter bit          PWR_GATE_EN = 1'b1
 ) (
   input  logic                                     clk,
   input  logic                                     arst_n,
@@ -32,6 +34,12 @@ module system_top
   output logic [NUM_TILES-1:0]                     core_resp_valid_o,
   output logic [NUM_TILES-1:0][CORE_TAG_W-1:0]     core_resp_tag_o,
   output logic [NUM_TILES-1:0][WORD_W-1:0]         core_resp_rdata_o,
+
+  // power: one request per tile that its L1 may be off, each tile's power
+  // state, and the delay of the switch model in cycles
+  input  logic [NUM_TILES-1:0]                     sleep_req_i,
+  output logic [NUM_TILES-1:0][3:0]                pwr_state_o,
+  input  logic [7:0]                               sw_delay_i,
 
   input  logic [NUM_TILES-1:0][7:0]                hold_vn0_i,
   input  logic [NUM_TILES-1:0][7:0]                hold_vn1_i,
@@ -72,7 +80,19 @@ module system_top
   logic  [NUM_TILES-1:0][VC_SEL_W-1:0]   inj_cr_vc,    eje_cr_vc;
   logic  [NUM_TILES-1:0]                 inj_cr_tail,  eje_cr_tail;
 
+  logic [NUM_TILES-1:0] l1_sw_en;
+  logic [NUM_TILES-1:0] l1_sw_ack;
+
   for (genvar t = 0; t < int'(NUM_TILES); t++) begin : gen_tile
+    pwr_state_e pwr_state;
+    assign pwr_state_o[t] = 4'(pwr_state);
+
+    // the switch of this tile's L1 domain, as far as its acknowledge goes
+    pwr_switch_model u_sw (
+      .clk (clk), .rst_n (rst_n),
+      .en_i (l1_sw_en[t]), .delay_i (sw_delay_i), .ack_o (l1_sw_ack[t])
+    );
+
     tile_top #(
       .TILE_ID   (t),
       .MEM_LINES (MEM_LINES),
@@ -80,9 +100,14 @@ module system_top
       .ENABLE_E  (ENABLE_E),
       .TBE_TO    (TBE_TO),
       .MSHR_TO   (MSHR_TO),
-      .CLK_GATE_EN (CLK_GATE_EN)
+      .CLK_GATE_EN (CLK_GATE_EN),
+      .PWR_GATE_EN (PWR_GATE_EN)
     ) u_tile (
       .clk (clk), .rst_n (rst_n),
+      .sleep_req_i (sleep_req_i[t]),
+      .l1_sw_en_o  (l1_sw_en[t]),
+      .l1_sw_ack_i (l1_sw_ack[t]),
+      .pwr_state_o (pwr_state),
       .core_req_valid_i (core_req_valid_i[t]),
       .core_req_ready_o (core_req_ready_o[t]),
       .core_op_i        (core_op_e'(core_op_i[t])),

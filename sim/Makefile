@@ -44,6 +44,10 @@ RTL_SRCS := \
 	$(RTL_DIR)/l2/dir_ctrl.sv \
 	$(RTL_DIR)/lib/msg_hold.sv \
 	$(RTL_DIR)/tile/tile_nic.sv \
+	$(RTL_DIR)/pwr/pwr_ctrl.sv \
+	$(RTL_DIR)/pwr/l1_iso.sv \
+	$(RTL_DIR)/pwr/pwr_switch_model.sv \
+	$(RTL_DIR)/pwr/pwr_off_model.sv \
 	$(RTL_DIR)/tile/tile_top.sv \
 	$(RTL_DIR)/top/system_top.sv
 
@@ -58,13 +62,13 @@ WAIVERS := $(ROOT)/lint/waivers.vlt
 # Extra waivers for the per-module pass only.
 WAIVERS_PERFILE := $(ROOT)/lint/waivers_perfile.vlt
 
-.PHONY: all lint lint-rtl lint-style lint-libs lint-slang lint-synth lint-synth-bb lint-scale test bench power-trace waves mutate print-rtl-srcs clean help
+.PHONY: all lint lint-rtl lint-style lint-libs lint-slang lint-synth lint-synth-bb lint-upf-iso lint-scale test bench power-trace waves mutate print-rtl-srcs clean help
 
 all: lint test
 
 # ---- lint ----
 # Verilator -Wall with no warnings, plus the style checks Verilator does not do.
-lint: lint-style lint-rtl lint-libs lint-scale lint-synth lint-synth-bb lint-slang
+lint: lint-style lint-rtl lint-libs lint-scale lint-synth lint-synth-bb lint-upf-iso lint-slang
 
 lint-rtl:
 	@echo "== verilator --lint-only -Wall =="
@@ -80,6 +84,14 @@ lint-synth:
 	$(VERILATOR) $(VERILATOR_LINT_FLAGS) -DSYNTHESIS \
 	  $(WAIVERS) $(WAIVERS_SYNTH) $(RTL_SRCS)
 	@echo "lint-synth: clean"
+
+# Lint as a flow that inserts isolation from the UPF would compile it: the
+# clamp module is plain wires.
+lint-upf-iso:
+	@echo "== verilator --lint-only -Wall -DSYNTHESIS -DUPF_ISOLATION =="
+	$(VERILATOR) $(VERILATOR_LINT_FLAGS) -DSYNTHESIS -DUPF_ISOLATION \
+	  $(WAIVERS) $(WAIVERS_SYNTH) $(RTL_SRCS)
+	@echo "lint-upf-iso: clean"
 
 # The same again with syn/blackbox/*.sv in place of the behavioural array and
 # memory. Catches a stub whose port list has drifted from the real module.
