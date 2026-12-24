@@ -29,7 +29,7 @@ if str(TEST_DIR) not in sys.path:
 from bench_system import (NUM_TILES, OP_LD, OP_ST, PARAMS, Driver, _sources,
                           addr_of)
 from models.porttrace import PortTrace
-from tbutil import step
+from tbutil import step, u
 
 OUT_DIR = os.environ.get("POWER_TRACE_DIR", str(REPO_ROOT / "sim" / "power"))
 SEED = 7
@@ -45,6 +45,18 @@ BLOCKS = {
     "router": (RTL_DIR / "noc" / "router.sv",
                lambda d: d.u_noc.gen_router[0].u_router),
 }
+
+# The always-on logic that power gating adds to tile 0. Only there when the
+# design is built with PWR_GATE_EN = 1.
+PWR_BLOCKS = {
+    "pwr_ctrl": (RTL_DIR / "pwr" / "pwr_ctrl.sv",
+                 lambda d: d.gen_tile[0].u_tile.gen_pwr.u_pwr),
+    "l1_iso": (RTL_DIR / "pwr" / "l1_iso.sv",
+               lambda d: d.gen_tile[0].u_tile.gen_pwr.u_l1_iso),
+}
+PWR_GATE_EN = int(os.environ.get("PWR_GATE_EN", "1"))
+SW_DELAY = 8            # cycles from the switch enable to its acknowledge
+PWR_CLK_OFF, PWR_OFF, PWR_RUN = 4, 8, 0
 
 # The line-data arrays of tile 0. They are black boxes in synthesis, so their
 # power is not in the report; the accesses are counted here for the separate
@@ -63,10 +75,22 @@ class Bench(Driver):
     def __init__(self, dut, name, max_out=4):
         super().__init__(dut, max_out=max_out)
         self.name = name
+        # the controller stops the L1's clock from outside the L1
+        runs = ({"l1_cache": dut.gen_tile[0].u_tile.gen_pwr.u_pwr.l1_clk_en_o}
+                if PWR_GATE_EN else {})
         self.traces = [
             PortTrace(inst(dut), rtl, block,
-                      os.path.join(OUT_DIR, name, f"{block}.trace"))
+                      os.path.join(OUT_DIR, name, f"{block}.trace"),
+                      clock_runs=runs.get(block))
             for block, (rtl, inst) in BLOCKS.items()]
+        if PWR_GATE_EN:
+            tile = dut.gen_tile[0].u_tile
+            dark = {"l1_iso": lambda: bool(tile.l1_off.value)}
+            self.traces += [
+                PortTrace(inst(dut), rtl, block,
+                          os.path.join(OUT_DIR, name, f"{block}.trace"),
+                          dark=dark.get(block), lit=("iso_i",))
+                for block, (rtl, inst) in PWR_BLOCKS.items()]
         self.marks = {}
         self.arrays = {k: f(dut) for k, f in ARRAYS.items()}
         self.accesses = {k: {"read": 0, "write": 0} for k in ARRAYS}
@@ -130,8 +154,9 @@ async def start(dut, name):
     for sig in ("hold_vn0_i", "hold_vn1_i", "hold_vn2_i", "hold_vn2_dir_i",
                 "dbg_set_i", "dbg_dir_set_i", "dbg_dir_way_i",
                 "core_req_valid_i", "core_op_i", "core_addr_i", "core_wdata_i",
-                "core_be_i", "core_tag_i"):
+                "core_be_i", "core_tag_i", "sleep_req_i"):
         getattr(dut, sig).value = 0
+    dut.sw_delay_i.value = SW_DELAY
     b = Bench(dut, name)
     dut.arst_n.value = 0
     for _ in range(3):
@@ -240,8 +265,120 @@ async def all_idle(dut):
     b.finish()
 
 
+def full_l1():
+    """128 lines that fill tile 0's L1, two per set, all homed on tile 0's own
+    bank. Everything a flush or a refill does then happens in the four blocks
+    whose activity is recorded. A line homed on another tile costs the hops
+    and that tile's bank on top, in blocks that are not recorded."""
+    return [addr_of(0, s, 8 + w) for s in range(64) for w in range(2)]
+
+
+async def _until_state(b, state, limit=20_000):
+    start_ = b.cycle
+    while u(b.dut.pwr_state_o[0]) != state:
+        await b.tick()
+        assert b.cycle - start_ < limit, f"{b.name}: power state {state} not reached"
+
+
+async def _sleep_cycle(dut, name, fill_op, sleep):
+    """Tile 0 fills its L1, then idles, with the L1 off if `sleep`, then reads
+    every line again. The marks cut the run into the phases whose energy
+    the break-even time is made of:
+
+      filled .. sleep      idle, L1 awake
+      sleep .. clk_off     quiesce, flush, drain
+      clk_off .. off       clock off, clamp, reset, switch
+      off .. wake          off
+      wake .. run          switch on, clock, reset, clamp off
+      run .. refilled      128 loads; misses if it slept, hits if not
+      refilled .. end      idle
+    """
+    b = await start(dut, name)
+    rng = random.Random(SEED)
+    lines = full_l1()
+    for a in lines:
+        b.push(0, fill_op, a, b.name, rng.randrange(1 << 32))
+    await b.run_out()
+    b.mark("filled")
+    await b.idle(500)
+    b.mark("sleep")
+    if sleep:
+        dut.sleep_req_i.value = 1
+        await _until_state(b, PWR_CLK_OFF)
+        b.mark("clk_off")
+        await _until_state(b, PWR_OFF)
+        b.mark("off")
+        await b.idle(2_000)
+        b.mark("wake")
+        dut.sleep_req_i.value = 0
+        await _until_state(b, PWR_RUN)
+    else:
+        # the same number of idle cycles, cut at the same places
+        b.mark("clk_off")
+        b.mark("off")
+        await b.idle(2_000)
+        b.mark("wake")
+    b.mark("run")
+    for a in lines:
+        b.push(0, OP_LD, a, b.name)
+    await b.run_out()
+    b.mark("refilled")
+    await b.idle(500)
+    b.mark("end")
+    b.finish()
+
+
+@cocotb.test()
+async def sleep_dirty(dut):
+    """The L1 holds 128 modified lines when it is told to sleep."""
+    await _sleep_cycle(dut, "sleep_dirty", OP_ST, sleep=True)
+
+
+@cocotb.test()
+async def sleep_clean(dut):
+    """The L1 holds 128 exclusive, unmodified lines when it is told to sleep."""
+    await _sleep_cycle(dut, "sleep_clean", OP_LD, sleep=True)
+
+
+@cocotb.test()
+async def awake_dirty(dut):
+    """sleep_dirty without the sleep: what the same requests cost awake."""
+    await _sleep_cycle(dut, "awake_dirty", OP_ST, sleep=False)
+
+
+@cocotb.test()
+async def awake_clean(dut):
+    """sleep_clean without the sleep."""
+    await _sleep_cycle(dut, "awake_clean", OP_LD, sleep=False)
+
+
+@cocotb.test()
+async def sleep_empty(dut):
+    """An L1 with nothing in it goes down and comes back."""
+    b = await start(dut, "sleep_empty")
+    await b.idle(500)
+    b.mark("sleep")
+    dut.sleep_req_i.value = 1
+    await _until_state(b, PWR_CLK_OFF)
+    b.mark("clk_off")
+    await _until_state(b, PWR_OFF)
+    b.mark("off")
+    await b.idle(2_000)
+    b.mark("wake")
+    dut.sleep_req_i.value = 0
+    await _until_state(b, PWR_RUN)
+    b.mark("run")
+    await b.idle(500)
+    b.mark("end")
+    b.finish()
+
+
 WORKLOADS = ("busy_private", "busy_shared", "bursty", "one_active",
              "one_active_other", "sleeper_owns", "all_idle")
+SLEEP_WORKLOADS = ("sleep_dirty", "sleep_clean", "awake_dirty", "awake_clean",
+                   "sleep_empty")
+if PWR_GATE_EN:
+    WORKLOADS += SLEEP_WORKLOADS
 
 
 @pytest.mark.bench
