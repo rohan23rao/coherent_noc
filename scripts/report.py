@@ -6,6 +6,15 @@
 
 A block that an iteration did not touch was not synthesized again; its numbers
 carry over from the last iteration that changed it.
+
+v1 to v4 were synthesized with one yosys version and v5 onwards with a newer
+one. The same RTL gives different netlists in the two, so v4 was synthesized
+again with the newer one. That run is the row "v4*", and it is what v5 onwards
+are compared with.
+
+Power is stored per block at the period the activity was replayed at
+(syn/power.py). The dynamic part is energy per cycle, so it is scaled here to
+the one clock period all versions are quoted at; leakage is not scaled.
 """
 import argparse
 import glob
@@ -18,6 +27,25 @@ BLOCKS = [("l1_cache", "L1 cache"), ("dir_ctrl", "L2 + directory"),
 STAGES = [("l1_request", "L1 request"), ("network_request", "network, request"),
           ("directory", "directory"), ("network_response", "network, response"),
           ("l1_fill", "L1 fill")]
+
+
+# The versions the performance plots show. Later ones do not change a cycle
+# count while the design is awake.
+PERF = ("v1", "v2", "v3", "v4")
+# The row for v4 synthesized with the newer yosys.
+RESYNTH = "v4*"
+
+# Clock period power is quoted at, ns: slower than the slowest block of every
+# version at that corner, so each number is for a design that meets timing.
+POWER_PERIOD = {("asap7", "tt"): 1.25, ("asap7", "ss"): 1.75,
+                ("sky130", "tt"): 8.0}
+WORKLOADS = [("all_idle", "all four cores idle"),
+             ("one_active_other", "another core busy, this one idle"),
+             ("one_active", "this core busy, the others idle"),
+             ("busy_private", "all busy, 512 lines"),
+             ("busy_shared", "all busy, 16 contended lines"),
+             ("bursty", "bursts with idle gaps"),
+             ("sleeper_owns", "idle owner serves another core's reads")]
 
 
 def versions():
@@ -43,7 +71,72 @@ def load():
             for k in [k for k in carried if k[0] in failed]:
                 del carried[k]
         out[v] = {"bench": bench, "synth": dict(carried), "failed": failed}
+        # the same RTL with the yosys the later versions use: a row of its
+        # own, and the starting point for what carries over from here
+        again = glob.glob(os.path.join(d, "power", "synth", "*.json"))
+        if again:
+            carried = {}
+            for p in again:
+                block, pdk, corner = os.path.basename(p)[:-5].split(".")
+                with open(p) as f:
+                    carried[(block, pdk, corner)] = dict(json.load(f),
+                                                         version=RESYNTH)
+            out[RESYNTH] = {"bench": bench, "synth": dict(carried),
+                            "failed": set()}
     return out
+
+
+def load_power():
+    """{version: {"blocks": {(block, pdk): record}, "workloads": {...}}}"""
+    out = {}
+    for v in versions():
+        d = os.path.join(ROOT, "results", v, "power")
+        files = [p for p in glob.glob(os.path.join(d, "*.json"))
+                 if os.path.basename(p) != "workloads.json"]
+        if not files:
+            continue
+        blocks = {}
+        for p in files:
+            block, pdk = os.path.basename(p)[:-5].split(".")
+            with open(p) as f:
+                blocks[(block, pdk)] = json.load(f)
+        with open(os.path.join(d, "workloads.json")) as f:
+            out[v] = {"blocks": blocks, "workloads": json.load(f)}
+    return out
+
+
+def power_parts(rec, corner, workload, period_ns):
+    """Watts at period_ns for one block and workload, by part, or None.
+
+    clock_seq is the flops, the clock gates and the clock net; comb is the
+    logic between them; both are dynamic. leak is everything's leakage.
+    """
+    e = rec["corners"].get(corner, {}).get(workload)
+    if e is None:
+        return None
+    k = rec["replay_period_ps"] / (period_ns * 1000.0)
+    dyn = lambda g: e[g]["internal"] + e[g]["switching"]
+    parts = {"clock_seq": k * (dyn("sequential") + dyn("clock")
+                               + e["clock_net"]["power"]),
+             "comb": k * (dyn("combinational") + dyn("macro")),
+             "leak": e["total"]["leakage"]}
+    parts["total"] = sum(parts.values())
+    return parts
+
+
+def tile_power(pv, pdk, corner, workload, period_ns, only=None):
+    """The four blocks added up (or the one named), by part."""
+    tot = {"clock_seq": 0.0, "comb": 0.0, "leak": 0.0, "total": 0.0}
+    for blk, _ in BLOCKS:
+        if only and blk != only:
+            continue
+        rec = pv["blocks"].get((blk, pdk))
+        parts = rec and power_parts(rec, corner, workload, period_ns)
+        if parts is None:
+            return None
+        for k in tot:
+            tot[k] += parts[k]
+    return tot
 
 
 def period(r, block, pdk="asap7", corner="tt"):
@@ -61,6 +154,130 @@ def clock(r, pdk="asap7", corner="tt"):
 
 def fmt(x, nd=2, dash="n/a"):
     return dash if x is None else f"{x:.{nd}f}"
+
+
+def label(v):
+    return f"**{v}**"
+
+
+def mw(x, nd=2):
+    return "n/a" if x is None else f"{x * 1e3:.{nd}f}"
+
+
+def power_summary_table(pw, pdk="asap7", corner="tt"):
+    """One row per version: the tile and the L1 alone, idle and busy."""
+    T = POWER_PERIOD[(pdk, corner)]
+    print("| | tile, idle, mW | tile, busy, mW | L1 alone, idle, mW "
+          "| L1 alone, busy, mW | tile energy per operation, busy, pJ |")
+    print("|---|---|---|---|---|---|")
+    for v in reversed(list(pw)):
+        pv = pw[v]
+        idle = tile_power(pv, pdk, corner, "all_idle", T)
+        busy = tile_power(pv, pdk, corner, "busy_shared", T)
+        l1i = tile_power(pv, pdk, corner, "all_idle", T, only="l1_cache")
+        l1b = tile_power(pv, pdk, corner, "busy_shared", T, only="l1_cache")
+        row = [label(v)] + [mw(x and x["total"]) for x in (idle, busy, l1i, l1b)]
+        row.append(fmt(energy_per_op(pv, pdk, corner, "busy_shared", T), 1))
+        print("| " + " | ".join(row) + " |")
+
+
+def energy_per_op(pv, pdk, corner, workload, period_ns):
+    """pJ the recorded tile spends per operation its own core completes."""
+    p = tile_power(pv, pdk, corner, workload, period_ns)
+    w = pv["workloads"][workload]
+    ops = w.get("ops_by_tile", [0])[0]
+    if p is None or not ops:
+        return None
+    return p["total"] * w["cycles"] * period_ns * 1e-9 / ops * 1e12
+
+
+def power_workload_table(pw, v, pdk="asap7", corner="tt"):
+    """One version, every workload: the tile by part, and the L1 alone."""
+    T = POWER_PERIOD[(pdk, corner)]
+    pv = pw[v]
+    print("| workload | cycles | tile, mW | clock and flops, mW | logic, mW "
+          "| leakage, uW | L1 alone, mW | pJ per operation |")
+    print("|---|---|---|---|---|---|---|---|")
+    for key, name in WORKLOADS:
+        p = tile_power(pv, pdk, corner, key, T)
+        if p is None:
+            continue
+        l1 = tile_power(pv, pdk, corner, key, T, only="l1_cache")
+        e = energy_per_op(pv, pdk, corner, key, T)
+        print(f"| {name} | {pv['workloads'][key]['cycles']:,} | {mw(p['total'])} "
+              f"| {mw(p['clock_seq'])} | {mw(p['comb'], 3)} "
+              f"| {p['leak'] * 1e6:.1f} | {mw(l1['total'])} | {fmt(e, 1, '')} |")
+
+
+def power_block_table(pw, v, pdk="asap7", corner="tt"):
+    """One version, by block, idle and busy."""
+    T = POWER_PERIOD[(pdk, corner)]
+    pv = pw[v]
+    print("| block | idle, mW | busy, mW | busy: clock and flops | busy: logic "
+          "| leakage, uW | share of busy tile |")
+    print("|---|---|---|---|---|---|---|")
+    tile = tile_power(pv, pdk, corner, "busy_shared", T)
+    for blk, name in BLOCKS:
+        i = tile_power(pv, pdk, corner, "all_idle", T, only=blk)
+        b = tile_power(pv, pdk, corner, "busy_shared", T, only=blk)
+        if i is None or b is None:
+            continue
+        print(f"| {name} | {mw(i['total'])} | {mw(b['total'])} "
+              f"| {mw(b['clock_seq'])} | {mw(b['comb'], 3)} "
+              f"| {b['leak'] * 1e6:.1f} | {100 * b['total'] / tile['total']:.0f}% |")
+    print(f"| tile | {mw(tile_power(pv, pdk, corner, 'all_idle', T)['total'])} "
+          f"| {mw(tile['total'])} | {mw(tile['clock_seq'])} "
+          f"| {mw(tile['comb'], 3)} | {tile['leak'] * 1e6:.1f} | 100% |")
+
+
+def annotation_range(pw, v, pdk="asap7"):
+    """(lowest, highest) share of pins with simulated activity, two ways."""
+    raw, net = [], []
+    for (blk, p), rec in pw[v]["blocks"].items():
+        if p != pdk:
+            continue
+        for c in rec["corners"].values():
+            for e in c.values():
+                raw.append(e["annotated"])
+                net.append(e["pins_annotated"] / (e["pins_annotated"] + max(
+                    0, e["pins"] - e["pins_annotated"] - e["pins_tied"])))
+    return (min(raw), max(raw)), (min(net), max(net))
+
+
+# The line-data arrays are black boxes with no power model. The only public
+# ASAP7 memory model I found, FakeRAM2.0's fakeram7_64x256 as shipped in
+# OpenROAD-flow-scripts (flow/platforms/asap7/lib/NLDM), has 1.345 pJ per clock
+# edge and 128.9 uW leakage, and the same two numbers for every other size it
+# ships, so they are placeholders. They are the top of the sweep; the other
+# columns are 10 and 100 times lower.
+ARRAY_ACCESS_PJ = (0.027, 0.27, 2.69)
+ARRAY_LEAK_UW = (1.3, 13.0, 129.0)
+ARRAYS = {"l1": 2, "l2": 8}             # 64 x 256 bit arrays per tile
+
+
+def array_table(pw, v, pdk="asap7", corner="tt"):
+    """What the arrays would add under three assumptions. Not a measurement."""
+    T = POWER_PERIOD[(pdk, corner)]
+    pv = pw[v]
+    print("| workload | L1 accesses per 1000 cycles | L2 accesses per 1000 cycles "
+          "| measured tile, mW | "
+          + " | ".join(f"arrays at {e} pJ, {l} uW: mW"
+                       for e, l in zip(ARRAY_ACCESS_PJ, ARRAY_LEAK_UW)) + " |")
+    print("|---|---|---|---|---|---|---|")
+    for key, name in WORKLOADS:
+        w = pv["workloads"][key]
+        if "array_accesses" not in w:
+            continue
+        p = tile_power(pv, pdk, corner, key, T)
+        n = {k: sum(w["array_accesses"][k].values()) for k in ARRAYS}
+        cols = []
+        for e, l in zip(ARRAY_ACCESS_PJ, ARRAY_LEAK_UW):
+            dyn = sum(n.values()) * e * 1e-12 / (w["cycles"] * T * 1e-9)
+            leak = sum(ARRAYS.values()) * l * 1e-6
+            cols.append(f"{(dyn + leak) * 1e3:.3f}")
+        print(f"| {name} | {1000 * n['l1'] / w['cycles']:.0f} "
+              f"| {1000 * n['l2'] / w['cycles']:.0f} | {mw(p['total'])} | "
+              + " | ".join(cols) + " |")
 
 
 def summary_table(res):
@@ -108,7 +325,7 @@ def block_table(res, pdk="asap7", corner="tt", sizes=True):
 
 
 def latency_table(res):
-    vs = list(reversed(list(res)))
+    vs = [v for v in reversed(list(res)) if v != RESYNTH]
     rows = [("load_hit", "load, hit"), ("store_hit", "store, hit"),
             ("load_miss_l2_0hop", "load miss, line in L2, home tile"),
             ("load_miss_l2_1hop", "load miss, line in L2, 1 hop"),
@@ -153,7 +370,7 @@ def plot_breakdown(res, path, in_ns=False):
     """One stacked bar per version: where a load miss spends its time.
     in_ns multiplies each stage by that version's clock period."""
     import matplotlib.pyplot as plt
-    vs = list(reversed(list(res)))
+    vs = [v for v in reversed(list(res)) if v in PERF]
     fig, ax = _axes(plt, 7.6, 0.62 * len(vs) + 1.3)
     unit = "ns" if in_ns else "cycles"
     xmax = 0.0
@@ -196,7 +413,7 @@ def plot_breakdown(res, path, in_ns=False):
 
 def plot_period(res, path, pdk="asap7"):
     import matplotlib.pyplot as plt
-    vs = list(res)
+    vs = [v for v in res if v in PERF]
     fig, ax = _axes(plt, 7.6, 1.0 + 0.27 * len(vs) * len(BLOCKS))
     h = 0.74 / len(vs)
     for bi, (blk, name) in enumerate(BLOCKS):
@@ -234,6 +451,30 @@ def main():
     block_table(res, pdk="sky130", sizes=False)
     print()
     latency_table(res)
+
+    pw = load_power()
+    for pdk, corner, what in (("asap7", "tt", "ASAP7, typical corner, 0.70 V, 25 C"),
+                              ("asap7", "ss", "ASAP7, slow corner, 0.63 V, 100 C"),
+                              ("sky130", "tt", "sky130, typical corner, 1.80 V, 25 C")):
+        have = [v for v in pw if any(p == pdk and corner in r["corners"]
+                                     for (_, p), r in pw[v]["blocks"].items())]
+        if not have:
+            continue
+        T = POWER_PERIOD[(pdk, corner)]
+        print(f"\nPower of one tile, {what}, {T} ns clock\n")
+        power_summary_table({v: pw[v] for v in have}, pdk, corner)
+        for v in reversed(have):
+            print(f"\n{v}, {what}, {T} ns clock, by workload\n")
+            power_workload_table(pw, v, pdk, corner)
+            print(f"\n{v}, {what}, {T} ns clock, by block\n")
+            power_block_table(pw, v, pdk, corner)
+            if (pdk, corner) == ("asap7", "tt"):
+                print(f"\n{v}: what the arrays would add, not measured\n")
+                array_table(pw, v, pdk, corner)
+            raw, net = annotation_range(pw, v, pdk)
+            print(f"\n{v}, {pdk}: {100 * raw[0]:.1f}% to {100 * raw[1]:.1f}% of "
+                  f"pins have simulated activity; {100 * net[0]:.1f}% to "
+                  f"{100 * net[1]:.1f}% of the pins that are on a net")
     if a.plots:
         import matplotlib
         matplotlib.use("Agg")
