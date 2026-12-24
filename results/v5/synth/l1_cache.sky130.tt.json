@@ -1,0 +1,89 @@
+{
+  "top": "l1_cache",
+  "pdk": "sky130",
+  "corner": "tt",
+  "target_ps": 2500.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 36818,
+  "flops": 6096,
+  "area_um2": 346628.6944,
+  "fanout_buffers": 417,
+  "clockgate_min_flops": 8,
+  "max_clock_loads": 32,
+  "clock_gates": 256,
+  "flops_by_gate_depth": {
+    "1": 944,
+    "2": 5152
+  },
+  "root_gate_only": {
+    "state_q": 512,
+    "u_mshr.mshr_q": 164,
+    "row_tag_q": 105,
+    "plru_q": 64,
+    "s2_wdata_q": 32,
+    "row_state_q": 24,
+    "s2_set_q": 6,
+    "s2_be_q": 4,
+    "u_vn0_out.count_q": 3,
+    "s2_word_q": 3,
+    "wb_valid_q": 2,
+    "u_retire_arb.ptr_q": 2,
+    "u_vn0_out.rd_ptr_q": 2,
+    "u_vn0_out.wr_ptr_q": 2,
+    "u_vn2_out.count_q": 2,
+    "vn1_fsm_q": 2,
+    "vn1_send_ack_q": 1,
+    "vn1_send_dir_q": 1,
+    "vn1_send_req_q": 1,
+    "vn2_valid_q": 1,
+    "u_vn2_out.rd_ptr_q": 1,
+    "u_vn2_out.wr_ptr_q": 1,
+    "vn1_buf_valid_q": 1,
+    "s2_wr_q": 1,
+    "s2_way_q": 1,
+    "s1_valid_q": 1,
+    "row_plru_q": 1,
+    "core_resp_valid_o": 1,
+    "fb_valid_q": 1,
+    "head_valid_q": 1,
+    "nx_valid_q": 1
+  },
+  "sram_clk_to_q_ps": 1200,
+  "sram_setup_ps": 300,
+  "min_period_ns": 6.5649,
+  "critical_path": {
+    "start": "core_addr_i[11]",
+    "end": "row_tag_q[1]_$_DFF_PN0__Q_3",
+    "levels": 17,
+    "clock_gate_enable": {
+      "slack_ns": 0.5558,
+      "start": "s1_addr_q_$_DFF_PN0__Q_21"
+    }
+  },
+  "fmax_mhz": 152.3,
+  "worst_stage_ns": 0.4381,
+  "worst_stage_fanout": 12,
+  "yosys_version": "0.70",
+  "yosys_seconds": 249.3,
+  "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "outdir": "syn/out/v5/l1_cache.sky130.tt",
+  "tried": [
+    {
+      "target_ps": 2500.0,
+      "critical_path_ns": 6.5649,
+      "cells": 36818,
+      "area_um2": 346628.6944
+    },
+    {
+      "target_ps": 8000.0,
+      "critical_path_ns": 7.4531,
+      "cells": 36818,
+      "area_um2": 346295.8752
+    }
+  ],
+  "corners": {
+    "tt": 6.5649
+  }
+}

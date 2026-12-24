@@ -1,0 +1,224 @@
+{
+ "0": {
+  "l1_cache": {
+   "cells": 43038,
+   "clock_edges_delivered": {
+    "all_idle": 0.001,
+    "busy_shared": 0.9332
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.3255,
+    "start": "core_req_valid_i"
+   },
+   "clock_gates": 191,
+   "flops": 6096,
+   "flops_by_gate_depth": {
+    "1": 6096
+   },
+   "leakage_w": {
+    "all_idle": 4.157326e-06,
+    "busy_shared": 4.07637e-06
+   },
+   "min_period_ns": 1.0576,
+   "power_w": {
+    "all_idle": 0.00029481661999999995,
+    "busy_shared": 0.00950482024
+   },
+   "replay_period_ps": 1000
+  },
+  "tile_nic": {
+   "cells": 13425,
+   "clock_edges_delivered": {
+    "all_idle": 0.001,
+    "busy_shared": 0.8927
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.3012,
+    "start": "rx_full_q[4]_$_DFF_PN0__Q"
+   },
+   "clock_gates": 87,
+   "flops": 2753,
+   "flops_by_gate_depth": {
+    "1": 2753
+   },
+   "leakage_w": {
+    "all_idle": 1.54053e-06,
+    "busy_shared": 1.515166e-06
+   },
+   "min_period_ns": 0.7864,
+   "power_w": {
+    "all_idle": 0.00013351526999999996,
+    "busy_shared": 0.00425846776
+   },
+   "replay_period_ps": 1000
+  }
+ },
+ "32": {
+  "l1_cache": {
+   "cells": 37744,
+   "clock_edges_delivered": {
+    "all_idle": 0.0006,
+    "busy_shared": 0.5687
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.1746,
+    "start": "s1_addr_q_$_DFF_PN0__Q_9"
+   },
+   "clock_gates": 208,
+   "flops": 6096,
+   "flops_by_gate_depth": {
+    "1": 3632,
+    "2": 2464
+   },
+   "leakage_w": {
+    "all_idle": 3.913651e-06,
+    "busy_shared": 3.865117e-06
+   },
+   "min_period_ns": 1.1426,
+   "power_w": {
+    "all_idle": 0.00018271120999999995,
+    "busy_shared": 0.00620248178
+   },
+   "replay_period_ps": 1000
+  },
+  "tile_nic": {
+   "cells": 11679,
+   "clock_edges_delivered": {
+    "all_idle": 0.0,
+    "busy_shared": 0.0647
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.0647,
+    "start": "l1_vn2_valid_i"
+   },
+   "clock_gates": 95,
+   "flops": 2753,
+   "flops_by_gate_depth": {
+    "1": 68,
+    "2": 2685
+   },
+   "leakage_w": {
+    "all_idle": 1.44096e-06,
+    "busy_shared": 1.46579e-06
+   },
+   "min_period_ns": 0.7493,
+   "power_w": {
+    "all_idle": 9.559440999999999e-06,
+    "busy_shared": 0.0008573166
+   },
+   "replay_period_ps": 1000
+  }
+ },
+ "4": {
+  "l1_cache": {
+   "cells": 36550,
+   "clock_edges_delivered": {
+    "all_idle": 0.0001,
+    "busy_shared": 0.0793
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.25,
+    "start": "vn2_msg_q_$_DFF_PN0__Q_263"
+   },
+   "clock_gates": 372,
+   "flops": 6096,
+   "flops_by_gate_depth": {
+    "1": 432,
+    "2": 5664
+   },
+   "leakage_w": {
+    "all_idle": 3.791824e-06,
+    "busy_shared": 3.811668e-06
+   },
+   "min_period_ns": 1.145,
+   "power_w": {
+    "all_idle": 4.3286739999999996e-05,
+    "busy_shared": 0.00174022552
+   },
+   "replay_period_ps": 1000
+  },
+  "tile_nic": {
+   "cells": 11679,
+   "clock_edges_delivered": {
+    "all_idle": 0.0,
+    "busy_shared": 0.0647
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.0647,
+    "start": "l1_vn2_valid_i"
+   },
+   "clock_gates": 95,
+   "flops": 2753,
+   "flops_by_gate_depth": {
+    "1": 68,
+    "2": 2685
+   },
+   "leakage_w": {
+    "all_idle": 1.44096e-06,
+    "busy_shared": 1.46579e-06
+   },
+   "min_period_ns": 0.7493,
+   "power_w": {
+    "all_idle": 9.559440999999999e-06,
+    "busy_shared": 0.0008573166
+   },
+   "replay_period_ps": 1000
+  }
+ },
+ "8": {
+  "l1_cache": {
+   "cells": 37100,
+   "clock_edges_delivered": {
+    "all_idle": 0.0002,
+    "busy_shared": 0.1576
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.245,
+    "start": "s1_addr_q_$_DFF_PN0__Q_6"
+   },
+   "clock_gates": 256,
+   "flops": 6096,
+   "flops_by_gate_depth": {
+    "1": 944,
+    "2": 5152
+   },
+   "leakage_w": {
+    "all_idle": 3.782774e-06,
+    "busy_shared": 3.7892e-06
+   },
+   "min_period_ns": 1.1509,
+   "power_w": {
+    "all_idle": 6.149067999999999e-05,
+    "busy_shared": 0.00233685723
+   },
+   "replay_period_ps": 1000
+  },
+  "tile_nic": {
+   "cells": 11679,
+   "clock_edges_delivered": {
+    "all_idle": 0.0,
+    "busy_shared": 0.0647
+   },
+   "clock_gate_enable": {
+    "slack_ns": 0.0647,
+    "start": "l1_vn2_valid_i"
+   },
+   "clock_gates": 95,
+   "flops": 2753,
+   "flops_by_gate_depth": {
+    "1": 68,
+    "2": 2685
+   },
+   "leakage_w": {
+    "all_idle": 1.44096e-06,
+    "busy_shared": 1.46579e-06
+   },
+   "min_period_ns": 0.7493,
+   "power_w": {
+    "all_idle": 9.559440999999999e-06,
+    "busy_shared": 0.0008573166
+   },
+   "replay_period_ps": 1000
+  }
+ }
+}

@@ -1,0 +1,76 @@
+{
+  "top": "dir_ctrl",
+  "pdk": "sky130",
+  "corner": "tt",
+  "target_ps": 2500.0,
+  "sram": "blackbox",
+  "flattened": true,
+  "abc_effort": "high",
+  "cells": 53471,
+  "flops": 19378,
+  "area_um2": 731914.4639999999,
+  "fanout_buffers": 1206,
+  "clockgate_min_flops": 8,
+  "max_clock_loads": 32,
+  "clock_gates": 669,
+  "flops_by_gate_depth": {
+    "1": 181,
+    "2": 19185
+  },
+  "root_gate_only": {
+    "u_tbe.tbe_q": 140,
+    "u_l2.meta_set_q": 6,
+    "u_vn2_q.count_q": 4,
+    "inv_pend_q": 4,
+    "binv_inv_pend_q": 4,
+    "fsm_q": 4,
+    "u_vn2_q.rd_ptr_q": 3,
+    "u_vn2_q.wr_ptr_q": 3,
+    "cur_way_q": 3,
+    "u_vn0_q.count_q": 2,
+    "u_vn0_q.rd_ptr_q": 1,
+    "u_vn0_q.wr_ptr_q": 1,
+    "send_data_e_q": 1,
+    "send_data_q": 1,
+    "send_fwd_getm_q": 1,
+    "send_fwd_gets_q": 1,
+    "send_put_ack_q": 1,
+    "binv_recall_pend_q": 1
+  },
+  "sram_clk_to_q_ps": 1200,
+  "sram_setup_ps": 300,
+  "min_period_ns": 6.0718,
+  "critical_path": {
+    "start": "u_l2.meta_set_q_$_DFFE_PN0P__Q_1",
+    "end": "cur_line_q_$_DFF_PN0__Q_130",
+    "levels": 29,
+    "clock_gate_enable": {
+      "slack_ns": 0.0593,
+      "start": "cur_q_$_DFF_PN0__Q_266"
+    }
+  },
+  "fmax_mhz": 164.7,
+  "worst_stage_ns": 0.5442,
+  "worst_stage_fanout": 1,
+  "yosys_version": "0.70",
+  "yosys_seconds": 89.8,
+  "liberty": "sky130_fd_sc_hd__tt_025C_1v80.lib",
+  "outdir": "syn/out/v5/dir_ctrl.sky130.tt",
+  "tried": [
+    {
+      "target_ps": 2500.0,
+      "critical_path_ns": 6.0718,
+      "cells": 53471,
+      "area_um2": 731914.4639999999
+    },
+    {
+      "target_ps": 8000.0,
+      "critical_path_ns": 8.2617,
+      "cells": 53471,
+      "area_um2": 729150.5632
+    }
+  ],
+  "corners": {
+    "tt": 6.0718
+  }
+}

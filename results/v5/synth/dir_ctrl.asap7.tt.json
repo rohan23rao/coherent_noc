@@ -1,0 +1,77 @@
+{
+ "abc_effort": "high",
+ "area_um2": 10663.462080000001,
+ "cells": 57004,
+ "clock_gates": 669,
+ "clockgate_min_flops": 8,
+ "corner": "tt",
+ "corners": {
+  "ss": 1.4147,
+  "tt": 0.9453
+ },
+ "critical_path": {
+  "clock_gate_enable": {
+   "slack_ns": 0.0265,
+   "start": "cur_q_$_DFF_PN0__Q_266"
+  },
+  "end": "u_l2.meta_q[0]_$_DFF_PN0__Q_14",
+  "levels": 25,
+  "start": "cur_q_$_DFF_PN0__Q_266"
+ },
+ "fanout_buffers": 1135,
+ "flattened": true,
+ "flops": 19378,
+ "flops_by_gate_depth": {
+  "1": 173,
+  "2": 19185
+ },
+ "fmax_mhz": 1057.9,
+ "liberty": "asap7_rvt_tt.lib",
+ "max_clock_loads": 32,
+ "min_period_ns": 0.9453,
+ "outdir": "syn/out/v5/dir_ctrl.asap7.tt",
+ "pdk": "asap7",
+ "root_gate_only": {
+  "binv_inv_pend_q": 4,
+  "binv_recall_pend_q": 1,
+  "cur_way_q": 3,
+  "fsm_q": 4,
+  "inv_pend_q": 4,
+  "send_data_e_q": 1,
+  "send_data_q": 1,
+  "send_fwd_getm_q": 1,
+  "send_fwd_gets_q": 1,
+  "send_put_ack_q": 1,
+  "u_l2.meta_set_q": 6,
+  "u_tbe.tbe_q": 132,
+  "u_vn0_q.count_q": 2,
+  "u_vn0_q.rd_ptr_q": 1,
+  "u_vn0_q.wr_ptr_q": 1,
+  "u_vn2_q.count_q": 4,
+  "u_vn2_q.rd_ptr_q": 3,
+  "u_vn2_q.wr_ptr_q": 3
+ },
+ "sram": "blackbox",
+ "sram_clk_to_q_ps": 200,
+ "sram_setup_ps": 50,
+ "target_ps": 250.0,
+ "top": "dir_ctrl",
+ "tried": [
+  {
+   "area_um2": 10663.462080000001,
+   "cells": 57004,
+   "critical_path_ns": 0.9453,
+   "target_ps": 250.0
+  },
+  {
+   "area_um2": 10638.836460000002,
+   "cells": 57004,
+   "critical_path_ns": 1.1733,
+   "target_ps": 1000.0
+  }
+ ],
+ "worst_stage_fanout": 11,
+ "worst_stage_ns": 0.0798,
+ "yosys_seconds": 130.4,
+ "yosys_version": "0.70"
+}

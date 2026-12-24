@@ -1,0 +1,71 @@
+{
+ "abc_effort": "high",
+ "area_um2": 1728.1819799999998,
+ "cells": 11684,
+ "clock_gates": 95,
+ "clockgate_min_flops": 8,
+ "corner": "tt",
+ "corners": {
+  "ss": 1.1638,
+  "tt": 0.7686
+ },
+ "critical_path": {
+  "clock_gate_enable": {
+   "slack_ns": 0.0799,
+   "start": "l1_vn0_valid_i"
+  },
+  "end": "flit_o[15]",
+  "levels": 13,
+  "start": "l1_vn2_valid_i"
+ },
+ "fanout_buffers": 147,
+ "flattened": true,
+ "flops": 2753,
+ "flops_by_gate_depth": {
+  "1": 68,
+  "2": 2685
+ },
+ "fmax_mhz": 1301.1,
+ "liberty": "asap7_rvt_tt.lib",
+ "max_clock_loads": 32,
+ "min_period_ns": 0.7686,
+ "outdir": "syn/out/v5/tile_nic.asap7.tt",
+ "pdk": "asap7",
+ "root_gate_only": {
+  "credit_tail_o": 1,
+  "credit_valid_o": 1,
+  "credit_vc_o": 3,
+  "gen_out_credit[].u_credit.credits_q": 18,
+  "out_vc_busy_q": 3,
+  "pend_body_q": 18,
+  "pend_tail_q": 6,
+  "pk_beat_q": 6,
+  "pk_q": 3,
+  "rx_full_q": 6,
+  "u_inj_arb.ptr_q": 2,
+  "u_vn2_arb.ptr_q": 1
+ },
+ "sram": "blackbox",
+ "sram_clk_to_q_ps": 200,
+ "sram_setup_ps": 50,
+ "target_ps": 250.0,
+ "top": "tile_nic",
+ "tried": [
+  {
+   "area_um2": 1728.1819799999998,
+   "cells": 11684,
+   "critical_path_ns": 0.7686,
+   "target_ps": 250.0
+  },
+  {
+   "area_um2": 1727.2196999999999,
+   "cells": 11684,
+   "critical_path_ns": 1.0566,
+   "target_ps": 1000.0
+  }
+ ],
+ "worst_stage_fanout": 16,
+ "worst_stage_ns": 0.071,
+ "yosys_seconds": 18.8,
+ "yosys_version": "0.70"
+}

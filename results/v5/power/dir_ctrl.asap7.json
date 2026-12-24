@@ -1,0 +1,739 @@
+{
+ "corners": {
+  "ss": {
+   "all_idle": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 8.575568e-06,
+     "leakage": 4.33623e-06,
+     "switching": 5.539537e-07,
+     "total": 1.346575e-05
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0,
+     "first_level_open": 0.001,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 2.470241e-07,
+     "leakage": 3.366172e-05,
+     "switching": 9.555431e-07,
+     "total": 3.486429e-05
+    },
+    "cycles": 5006,
+    "cycles_compared": 5006,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 0,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 1.210927e-06,
+     "leakage": 7.91987e-05,
+     "switching": 5.888515e-07,
+     "total": 8.099848e-05
+    },
+    "total": {
+     "internal": 1.003394e-05,
+     "leakage": 0.0001171799,
+     "switching": 2.098511e-06,
+     "total": 0.0001293124
+    },
+    "total_w": 0.0001505314678
+   },
+   "bursty": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 3.909184e-05,
+     "leakage": 4.361857e-06,
+     "switching": 6.803951e-05,
+     "total": 0.0001114932
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.002,
+     "first_level_open": 0.1166,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 8.284575e-06,
+     "leakage": 3.406409e-05,
+     "switching": 1.787098e-05,
+     "total": 6.021965e-05
+    },
+    "cycles": 134920,
+    "cycles_compared": 134920,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 8000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 7.268196e-05,
+     "leakage": 8.178022e-05,
+     "switching": 8.408179e-07,
+     "total": 0.000155303
+    },
+    "total": {
+     "internal": 0.0001200598,
+     "leakage": 0.0001201979,
+     "switching": 8.676053e-05,
+     "total": 0.0003270183
+    },
+    "total_w": 0.0003482373678
+   },
+   "busy_private": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 0.0001842703,
+     "leakage": 4.486891e-06,
+     "switching": 0.0004050072,
+     "total": 0.0005937645
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0124,
+     "first_level_open": 0.6932,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 5.880617e-05,
+     "leakage": 3.445429e-05,
+     "switching": 0.0001209505,
+     "total": 0.000214211
+    },
+    "cycles": 69253,
+    "cycles_compared": 69253,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 20000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0004397997,
+     "leakage": 8.163188e-05,
+     "switching": 5.374366e-06,
+     "total": 0.0005268059
+    },
+    "total": {
+     "internal": 0.000682887,
+     "leakage": 0.0001205635,
+     "switching": 0.0005313015,
+     "total": 0.001334752
+    },
+    "total_w": 0.0013559710678
+   },
+   "busy_shared": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 0.0001586952,
+     "leakage": 4.464383e-06,
+     "switching": 0.000343562,
+     "total": 0.0005067217
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0105,
+     "first_level_open": 0.5879,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 4.441934e-05,
+     "leakage": 3.38876e-05,
+     "switching": 8.123422e-05,
+     "total": 0.0001595412
+    },
+    "cycles": 73508,
+    "cycles_compared": 73508,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 20000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0003698974,
+     "leakage": 8.197773e-05,
+     "switching": 4.130456e-06,
+     "total": 0.0004560056
+    },
+    "total": {
+     "internal": 0.0005730421,
+     "leakage": 0.0001203185,
+     "switching": 0.0004288931,
+     "total": 0.001122254
+    },
+    "total_w": 0.0011434730678
+   },
+   "one_active": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 6.9824e-05,
+     "leakage": 4.387561e-06,
+     "switching": 0.0001359408,
+     "total": 0.0002101523
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.004,
+     "first_level_open": 0.2336,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 1.220079e-05,
+     "leakage": 3.396838e-05,
+     "switching": 2.962208e-05,
+     "total": 7.579125e-05
+    },
+    "cycles": 55268,
+    "cycles_compared": 55268,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 5000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.000127629,
+     "leakage": 8.063358e-05,
+     "switching": 9.125262e-07,
+     "total": 0.0002091751
+    },
+    "total": {
+     "internal": 0.0002096875,
+     "leakage": 0.0001189753,
+     "switching": 0.0001664869,
+     "total": 0.0004951498
+    },
+    "total_w": 0.0005163688678000001
+   },
+   "one_active_other": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 6.96657e-05,
+     "leakage": 4.387433e-06,
+     "switching": 0.0001355946,
+     "total": 0.0002096478
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.004,
+     "first_level_open": 0.233,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 1.277097e-05,
+     "leakage": 3.395809e-05,
+     "switching": 3.0835e-05,
+     "total": 7.756405e-05
+    },
+    "cycles": 55241,
+    "cycles_compared": 55241,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 5000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0001074474,
+     "leakage": 8.055644e-05,
+     "switching": 9.301926e-07,
+     "total": 0.000188934
+    },
+    "total": {
+     "internal": 0.0001898987,
+     "leakage": 0.0001188889,
+     "switching": 0.000167371,
+     "total": 0.0004761586
+    },
+    "total_w": 0.0004973776678
+   },
+   "sleeper_owns": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 4.753027e-05,
+     "leakage": 4.368787e-06,
+     "switching": 8.609994e-05,
+     "total": 0.000137999
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0025,
+     "first_level_open": 0.1481,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.053462,
+     "power": 2.12190678e-05,
+     "voltage": 0.63
+    },
+    "combinational": {
+     "internal": 5.262797e-06,
+     "leakage": 3.348341e-05,
+     "switching": 1.498752e-05,
+     "total": 5.373373e-05
+    },
+    "cycles": 4734,
+    "cycles_compared": 4734,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 192,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 6.832367e-05,
+     "leakage": 8.034421e-05,
+     "switching": 9.499713e-07,
+     "total": 0.0001496178
+    },
+    "total": {
+     "internal": 0.0001211274,
+     "leakage": 0.000118181,
+     "switching": 0.0001020387,
+     "total": 0.000341347
+    },
+    "total_w": 0.0003625660678
+   }
+  },
+  "tt": {
+   "all_idle": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 1.020692e-05,
+     "leakage": 2.987393e-07,
+     "switching": 7.28405e-07,
+     "total": 1.123406e-05
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0,
+     "first_level_open": 0.001,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 2.955755e-07,
+     "leakage": 2.374609e-06,
+     "switching": 1.26587e-06,
+     "total": 3.936054e-06
+    },
+    "cycles": 5006,
+    "cycles_compared": 5006,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 0,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 1.527186e-06,
+     "leakage": 6.117591e-06,
+     "switching": 7.799737e-07,
+     "total": 8.42475e-06
+    },
+    "total": {
+     "internal": 1.202974e-05,
+     "leakage": 8.790728e-06,
+     "switching": 2.77438e-06,
+     "total": 2.359485e-05
+    },
+    "total_w": 5.149447e-05
+   },
+   "bursty": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 4.72876e-05,
+     "leakage": 2.996104e-07,
+     "switching": 8.947292e-05,
+     "total": 0.0001370601
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.002,
+     "first_level_open": 0.1166,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 1.033561e-05,
+     "leakage": 2.411571e-06,
+     "switching": 2.364788e-05,
+     "total": 3.639507e-05
+    },
+    "cycles": 134920,
+    "cycles_compared": 134920,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 8000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 9.241049e-05,
+     "leakage": 6.192862e-06,
+     "switching": 1.112042e-06,
+     "total": 9.971539e-05
+    },
+    "total": {
+     "internal": 0.00015001,
+     "leakage": 8.904237e-06,
+     "switching": 0.0001142362,
+     "total": 0.0002731504
+    },
+    "total_w": 0.00030105002
+   },
+   "busy_private": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 0.0002231819,
+     "leakage": 3.037549e-07,
+     "switching": 0.0005325917,
+     "total": 0.0007560772
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0124,
+     "first_level_open": 0.6932,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 7.334333e-05,
+     "leakage": 2.426129e-06,
+     "switching": 0.0001600851,
+     "total": 0.0002358546
+    },
+    "cycles": 69253,
+    "cycles_compared": 69253,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 20000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0005592176,
+     "leakage": 6.17948e-06,
+     "switching": 7.104004e-06,
+     "total": 0.0005725011
+    },
+    "total": {
+     "internal": 0.0008557512,
+     "leakage": 8.909529e-06,
+     "switching": 0.0006997336,
+     "total": 0.001564394
+    },
+    "total_w": 0.00159229362
+   },
+   "busy_shared": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 0.0001922712,
+     "leakage": 3.03025e-07,
+     "switching": 0.0004517902,
+     "total": 0.0006443645
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0105,
+     "first_level_open": 0.5879,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 5.500326e-05,
+     "leakage": 2.411586e-06,
+     "switching": 0.0001075083,
+     "total": 0.0001649231
+    },
+    "cycles": 73508,
+    "cycles_compared": 73508,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 20000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0004703284,
+     "leakage": 6.188313e-06,
+     "switching": 5.462127e-06,
+     "total": 0.0004819788
+    },
+    "total": {
+     "internal": 0.0007175979,
+     "leakage": 8.903213e-06,
+     "switching": 0.0005647187,
+     "total": 0.00129122
+    },
+    "total_w": 0.00131911962
+   },
+   "one_active": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 8.461126e-05,
+     "leakage": 3.004768e-07,
+     "switching": 0.0001787636,
+     "total": 0.0002636753
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.004,
+     "first_level_open": 0.2336,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 1.515379e-05,
+     "leakage": 2.39503e-06,
+     "switching": 3.924691e-05,
+     "total": 5.679573e-05
+    },
+    "cycles": 55268,
+    "cycles_compared": 55268,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 5000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0001624704,
+     "leakage": 6.159386e-06,
+     "switching": 1.20502e-06,
+     "total": 0.0001698348
+    },
+    "total": {
+     "internal": 0.0002622178,
+     "leakage": 8.855394e-06,
+     "switching": 0.0002192157,
+     "total": 0.0004902889
+    },
+    "total_w": 0.0005181885199999999
+   },
+   "one_active_other": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 8.44187e-05,
+     "leakage": 3.004736e-07,
+     "switching": 0.0001783083,
+     "total": 0.0002630275
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.004,
+     "first_level_open": 0.233,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 1.588765e-05,
+     "leakage": 2.3962e-06,
+     "switching": 4.083967e-05,
+     "total": 5.912352e-05
+    },
+    "cycles": 55241,
+    "cycles_compared": 55241,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 5000,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 0.0001367906,
+     "leakage": 6.156308e-06,
+     "switching": 1.228501e-06,
+     "total": 0.0001441754
+    },
+    "total": {
+     "internal": 0.000237068,
+     "leakage": 8.852454e-06,
+     "switching": 0.0002203772,
+     "total": 0.0004662977
+    },
+    "total_w": 0.00049419732
+   },
+   "sleeper_owns": {
+    "annotated": 1.0,
+    "annotated_of_untied": 1.0,
+    "clock": {
+     "internal": 5.754533e-05,
+     "leakage": 2.998459e-07,
+     "switching": 0.0001132222,
+     "total": 0.0001710673
+    },
+    "clock_gating": {
+     "clock_edges_delivered": 0.0025,
+     "first_level_open": 0.1481,
+     "flops": 19358
+    },
+    "clock_net": {
+     "loads": 26,
+     "pin_cap_pf": 0.056938,
+     "power": 2.7899619999999998e-05,
+     "voltage": 0.7
+    },
+    "combinational": {
+     "internal": 6.514574e-06,
+     "leakage": 2.373461e-06,
+     "switching": 1.984029e-05,
+     "total": 2.872833e-05
+    },
+    "cycles": 4734,
+    "cycles_compared": 4734,
+    "macro": {
+     "internal": 0.0,
+     "leakage": 0.0,
+     "switching": 0.0,
+     "total": 0.0
+    },
+    "ops": 192,
+    "pins": 267085,
+    "pins_annotated": 267085,
+    "pins_tied": 20027,
+    "sequential": {
+     "internal": 8.699149e-05,
+     "leakage": 6.15927e-06,
+     "switching": 1.257235e-06,
+     "total": 9.440799e-05
+    },
+    "total": {
+     "internal": 0.0001510927,
+     "leakage": 8.832323e-06,
+     "switching": 0.0001343254,
+     "total": 0.0002942504
+    },
+    "total_w": 0.00032215001999999997
+   }
+  }
+ },
+ "pdk": "asap7",
+ "replay_period_ps": 1000,
+ "top": "dir_ctrl"
+}
